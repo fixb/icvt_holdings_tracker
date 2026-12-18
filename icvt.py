@@ -150,8 +150,10 @@ def store(con, text):
         raise RuntimeError("'Fund Holdings as of' date not found")
     exists = con.execute("SELECT 1 FROM snapshots WHERE as_of=?", (as_of,)).fetchone()
     RAW.mkdir(exist_ok=True)
-    with gzip.open(RAW / f"ICVT_{as_of}.csv.gz", "wt", encoding="utf-8") as fh:
-        fh.write(text)
+    data = gzip.compress(text.encode("utf-8"), mtime=0)  # deterministic: same content, same bytes
+    path = RAW / f"ICVT_{as_of}.csv.gz"
+    if not path.exists() or path.read_bytes() != data:
+        path.write_bytes(data)
     (RAW / f"ICVT_{as_of}.csv").unlink(missing_ok=True)  # old uncompressed copy
     con.execute("DELETE FROM holdings WHERE as_of=?", (as_of,))
     cols = ["key", "name", "sector", "asset_class", "market_value", "weight", "par", "price",
