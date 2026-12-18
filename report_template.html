@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ICVT – holdings tracker</title>
+<title>Convertible ETF holdings tracker</title>
 <style>
 :root{--bg:#fbfbfa;--card:#fff;--ink:#1d1d1b;--mut:#6b6b66;--line:#e6e5e0;--up:#1a7f4b;--dn:#c0392b;--acc:#2f5d9e;--hl:#f3f2ee}
 @media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--ink:#ecebe6;--mut:#9a9992;--line:#33332f;--up:#4cc38a;--dn:#ef6f61;--acc:#7aa7e6;--hl:#262624}}
@@ -18,6 +18,9 @@ h2{font-size:15px;margin:0 0 10px}
 .facts li span{color:var(--mut);margin-right:5px}
 .facts b{font-weight:600;font-variant-numeric:tabular-nums}
 a{color:var(--acc)}
+nav.funds{display:flex;gap:6px;margin:0 0 10px}
+nav.funds a{padding:3px 10px;border:1px solid var(--line);border-radius:14px;text-decoration:none;font-size:13px;font-weight:600}
+nav.funds a.on{background:var(--acc);border-color:var(--acc);color:var(--card)}
 main{padding:8px 28px 40px;display:grid;gap:18px;min-width:0}
 .card{min-width:0;overflow-x:auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
@@ -76,18 +79,10 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
 </head>
 <body>
 <header>
-  <h1>iShares Convertible Bond ETF (ICVT) – holdings tracker</h1>
-  <p class="about">ICVT is a passive iShares (BlackRock) ETF that tracks an index of U.S. dollar-denominated convertible bonds with more than $250 million outstanding.
-    Convertibles are corporate bonds the holder can exchange for the issuer's shares: they pay a coupon like a bond and gain value when the stock rises,
-    so the fund sits between equities and fixed income.</p>
-  <ul class="facts">
-    <li><span>Benchmark</span><b>Bloomberg U.S. Convertible Cash Pay Bond &gt;$250MM Index</b> (BCT5TRUU)</li>
-    <li><span>Expense ratio</span><b>0.20%</b></li>
-    <li><span>Inception</span><b>Jun 2, 2015</b></li>
-    <li><span>Exchange</span><b>Cboe BZX</b></li>
-    <li><span>Distributions</span><b>Monthly</b></li>
-    <li><a href="https://www.ishares.com/us/products/272819/ishares-convertible-bond-etf" target="_blank" rel="noopener">iShares fund page ↗</a></li>
-  </ul>
+  <nav class="funds" id="funds"></nav>
+  <h1 id="h1"></h1>
+  <p class="about" id="about"></p>
+  <ul class="facts" id="facts"></ul>
   <ul class="facts" id="live"></ul>
   <div class="sub" id="meta"></div>
 </header>
@@ -95,7 +90,7 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
   <section class="card ctrl">
     <label>Date: <select id="dCur"></select></label>
     <label>Compare to: <select id="dRef"></select></label>
-    <span class="sub">Price = market value / par × 100 (implied price, % of par)</span>
+    <span class="sub" id="pnote"></span>
   </section>
 
   <section class="card kpis" id="kpis"></section>
@@ -128,7 +123,7 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
   <section class="card">
     <div class="ctrl" style="margin-bottom:10px">
       <h2 style="margin:0">All holdings</h2>
-      <input id="q" placeholder="Search (name, ISIN, sector)…" size="32">
+      <input id="q" placeholder="Search (name, ISIN, sector, country)…" size="32">
       <label><input type="checkbox" id="onlyFI" checked> Convertible bonds only</label>
     </div>
     <div class="scroll"><table id="all"></table></div>
@@ -153,10 +148,26 @@ D.lines.forEach(x => {
   for (let j=0; j<x.p.length; j++){
     const p=x.p[j], q=x.q[j], w=x.w[j];
     if (p==null && q==null && w==null) continue;
-    h[x.s+j] = [p, q, w, (p!=null && q!=null) ? p*q/(x.ac==='Fixed Income'?100:1) : null];
+    h[x.s+j] = [p, q, w, x.m ? x.m[j] : (p!=null && q!=null) ? p*q/(x.ac==='Fixed Income'?100:1) : null];
   }
   x.h = h;
 });
+
+// fund header
+const F = D.fund;
+document.title = `${F.ticker} – holdings tracker`;
+$('#h1').textContent = `${F.name} (${F.ticker}) – holdings tracker`;
+$('#about').textContent = F.about;
+$('#facts').innerHTML = F.facts.map(([l,v,x]) => `<li><span>${esc(l)}</span><b>${esc(v)}</b>${x?' '+esc(x):''}</li>`).join('')
+  + `<li><a href="${esc(F.url)}" target="_blank" rel="noopener">${esc(F.link)} ↗</a></li>`;
+$('#funds').innerHTML = D.funds.map(([t,href]) => `<a href="${esc(href)}" class="${t===F.ticker?'on':''}">${esc(t)}</a>`).join('');
+$('#pnote').textContent = F.price_note;
+// no sector data (GCVU): show the country instead
+const HAS_SEC = D.lines.some(x => x.sector);
+const SEC = HAS_SEC ? 'Sector' : 'Country';
+if (!HAS_SEC) D.lines.forEach(x => { x.sector = x.loc; });
+const MULTI_CCY = new Set(D.lines.filter(x=>x.ac==='Fixed Income').map(x=>x.ccy)).size > 1;
+const tag = x => `<span class="tag">${esc(x.coupon??'')}% ${esc((x.maturity||'').slice(0,4))}${MULTI_CCY && x.ccy && x.ccy!=='USD' ? ' · '+esc(x.ccy) : ''}</span>`;
 
 // issuers: g.h[i] = [weight, mv, number of lines]
 const ISS = D.issuers.map((name,id) => ({id, name, lines:[], h:new Array(n).fill(null)}));
@@ -175,10 +186,13 @@ const openIss = new Set();
   const held = ISS.filter(g => g.h[k]).length;
   const sec = {}; D.lines.forEach(x => { if (x.h[k] && x.ac==='Fixed Income') sec[x.sector] = (sec[x.sector]||0) + (x.h[k][W]||0); });
   const top3 = Object.entries(sec).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([n,w])=>`${esc(n)} ${Math.round(w)}%`).join(', ');
+  const cc = {}; D.lines.forEach(x => { if (x.h[k] && x.ac==='Fixed Income') cc[x.ccy] = (cc[x.ccy]||0) + (x.h[k][W]||0); });
+  const topCcy = Object.entries(cc).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([n,w])=>`${esc(n)} ${Math.round(w)}%`).join(', ');
   const cash = D.lines.filter(x => (x.ac==='Cash'||x.ac==='Money Market') && x.h[k]).reduce((a,x)=>a+(x.h[k][W]||0),0);
   $('#live').innerHTML = [
-    ['Net assets', '$'+fmtM(s.mv)], ['NAV / share ≈', '$'+fmtN(s.mv/s.shares)], ['Shares outstanding', fmtM(s.shares)],
-    ['Holdings', s.n], ['Issuers', held], ['Cash', fmtN(cash,1)+'%'], ['Top sectors', top3], ['As of', fmtD(D.dates[k])],
+    ['Net assets', '$'+fmtM(s.mv)], ...(s.shares ? [['NAV / share ≈', '$'+fmtN(s.mv/s.shares)], ['Shares outstanding', fmtM(s.shares)]] : []),
+    ['Holdings', s.n], ['Issuers', held], ['Cash', fmtN(cash,1)+'%'], [HAS_SEC?'Top sectors':'Top countries', top3],
+    ...(MULTI_CCY ? [['Top currencies', topCcy]] : []), ['As of', fmtD(D.dates[k])],
   ].map(([l,v]) => `<li><span>${l}</span><b>${v}</b></li>`).join('');
 }
 
@@ -187,7 +201,7 @@ function fill(sel, def){
   sel.value = def;
 }
 fill($('#dCur'), n-1); fill($('#dRef'), Math.max(0,n-2));
-$('#meta').textContent = `${D.ndays} days in database since ${fmtD(D.first)} · shown: daily from ${fmtD(D.daily_from)}, month-end before · latest ${fmtD(D.dates[n-1])} · report generated ${D.generated.replace('T',' ')}`;
+$('#meta').textContent = `${F.source} · ${D.ndays} days in database since ${fmtD(D.first)} · shown: daily from ${fmtD(D.daily_from)}, month-end before · latest ${fmtD(D.dates[n-1])} · report generated ${D.generated.replace('T',' ')}`;
 
 function lookbackIdx(c, days){
   const t = new Date(D.dates[c]); t.setDate(t.getDate()-days);
@@ -201,7 +215,7 @@ function render(){
   $('#kpis').innerHTML = [
     ['Holdings', sc.n, sc.n - sr.n, 0, ''],
     ['Total assets (USD)', fmtM(sc.mv), pct(sc.mv, sr.mv), 2, '%'],
-    ['Shares outstanding', fmtM(sc.shares), pct(sc.shares, sr.shares), 2, '%'],
+    ...(sc.shares ? [['Shares outstanding', fmtM(sc.shares), pct(sc.shares, sr.shares), 2, '%']] : []),
   ].map(([l,v,dv,dd,suf]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="sub">${sgn(dv,dd,suf)} vs ${fmtD(D.dates[r])}</div></div>`).join('');
 
   const L = D.lines.filter(x => x.ac !== 'Cash' && x.ac !== 'Money Market');
@@ -210,12 +224,14 @@ function render(){
   const both = L.filter(x => x.h[c] && x.h[r]);
   const parCh = both.map(x => ({x, d: x.h[c][PAR]-x.h[r][PAR], p: pct(x.h[c][PAR], x.h[r][PAR])}))
                     .filter(o => o.p!=null && Math.abs(o.p) > 0.5);
-  const buys = parCh.filter(o=>o.d>0).sort((a,b)=>b.d*(b.x.h[c][P]||100)-a.d*(a.x.h[c][P]||100));
-  const sells = parCh.filter(o=>o.d<0).sort((a,b)=>a.d*(a.x.h[c][P]||100)-b.d*(b.x.h[c][P]||100));
+  // rank by traded amount in USD: Δpar × (market value / par)
+  const usd = o => { const h=o.x.h[c]; return o.d * (h[MV]!=null && h[PAR] ? h[MV]/h[PAR] : (h[P]||100)/100); };
+  const buys = parCh.filter(o=>o.d>0).sort((a,b)=>usd(b)-usd(a));
+  const sells = parCh.filter(o=>o.d<0).sort((a,b)=>usd(a)-usd(b));
   const mv = both.filter(x=>x.ac==='Fixed Income').map(x => ({x, p: pct(x.h[c][P], x.h[r][P])})).filter(o=>o.p!=null);
 
   const lst = (arr, cols, head) => arr.length ? `<table><thead><tr>${head.map((h,i)=>`<th class="${i?'':'l'}">${h}</th>`).join('')}</tr></thead><tbody>${arr.slice(0,15).map(cols).join('')}</tbody></table>${arr.length>15?`<div class="sub">+ ${arr.length-15} more</div>`:''}` : '<div class="empty">None</div>';
-  const nm = x => `<td class="nm" data-k="${esc(x.key)}" title="${esc(x.name)}">${esc(x.name)} <span class="tag">${esc(x.coupon??'')}% ${esc((x.maturity||'').slice(0,4))}</span></td>`;
+  const nm = x => `<td class="nm" data-k="${esc(x.key)}" title="${esc(x.name)}">${esc(x.name)} ${tag(x)}</td>`;
   $('#adds').innerHTML = lst(adds, x=>`<tr data-k="${esc(x.key)}">${nm(x)}<td>${fmtN(x.h[c][P])}</td><td>${fmtM(x.h[c][PAR])}</td><td>${fmtN(x.h[c][W])}%</td></tr>`, ['Name','Price','Par','Weight']);
   $('#exits').innerHTML = lst(exits, x=>`<tr data-k="${esc(x.key)}">${nm(x)}<td>${fmtN(x.h[r][P])}</td><td>${fmtM(x.h[r][PAR])}</td><td>${fmtN(x.h[r][W])}%</td></tr>`, ['Name','Last price','Par','Weight']);
   const pc = o=>`<tr data-k="${esc(o.x.key)}">${nm(o.x)}<td>${fmtM(o.x.h[r][PAR])} → ${fmtM(o.x.h[c][PAR])}</td><td>${sgn(o.p,1)}</td><td>${fmtN(o.x.h[c][W])}%</td></tr>`;
@@ -244,8 +260,8 @@ function renderIss(){
       dW: (hc?hc[0]:0)-(hr?hr[0]:0), dMv: hr ? pct(hc?hc[1]:0, hr[1]) : null, isNew: hc && !hr, gone: !hc};
   });
   rows.sort((a,b)=>{const u=a[isKey], v=b[isKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*isDir;});
-  const cols = [['name','Issuer','l'],['sector','Sector','l'],['k','Lines'],['w','Weight %'],['dW','Δ weight'],['mv','Market value'],['dMv','Δ MV'],['spark','Weight, 1Y']];
-  const sub = (x) => { const h=x.h[c]||x.h[r]; return `<tr class="sub" data-k="${esc(x.key)}"><td class="nm" title="${esc(x.name)} · ${esc(x.isin)}">${esc(x.name)} <span class="tag">${esc(x.coupon??'')}% ${esc((x.maturity||'').slice(0,4))}</span>${x.h[c]?'':' <span class="tag">exited</span>'}${x.h[r]?'':' <span class="tag">new</span>'}</td><td class="l mut">${x.ac==='Fixed Income'?'price '+fmtN(h[P]):esc(x.ac)}</td><td></td><td>${x.h[c]?fmtN(x.h[c][W]):'–'}</td><td>${sgn((x.h[c]?x.h[c][W]:0)-(x.h[r]?x.h[r][W]:0),2,' pp')}</td><td>${fmtM(x.h[c]?x.h[c][MV]:null)}</td><td>${x.h[c]&&x.h[r]?sgn(pct(x.h[c][MV],x.h[r][MV])):'<span class="mut">–</span>'}</td><td>${spark(x,c,P)}</td></tr>`; };
+  const cols = [['name','Issuer','l'],['sector',SEC,'l'],['k','Lines'],['w','Weight %'],['dW','Δ weight'],['mv','Market value'],['dMv','Δ MV'],['spark','Weight, 1Y']];
+  const sub = (x) => { const h=x.h[c]||x.h[r]; return `<tr class="sub" data-k="${esc(x.key)}"><td class="nm" title="${esc(x.name)} · ${esc(x.isin)}">${esc(x.name)} ${tag(x)}${x.h[c]?'':' <span class="tag">exited</span>'}${x.h[r]?'':' <span class="tag">new</span>'}</td><td class="l mut">${x.ac==='Fixed Income'?'price '+fmtN(h[P]):esc(x.ac)}</td><td></td><td>${x.h[c]?fmtN(x.h[c][W]):'–'}</td><td>${sgn((x.h[c]?x.h[c][W]:0)-(x.h[r]?x.h[r][W]:0),2,' pp')}</td><td>${fmtM(x.h[c]?x.h[c][MV]:null)}</td><td>${x.h[c]&&x.h[r]?sgn(pct(x.h[c][MV],x.h[r][MV])):'<span class="mut">–</span>'}</td><td>${spark(x,c,P)}</td></tr>`; };
   $('#iss').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-is="${k}">${l}${isKey===k?(isDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
     rows.map(o => {
       const open = openIss.has(o.g.id);
@@ -268,9 +284,9 @@ function renderAll(){
       dRef:pct(at(x,c,P),at(x,r,P)), d1w:pct(at(x,c,P),at(x,i1w,P)), d1m:pct(at(x,c,P),at(x,i1m,P)), d3m:pct(at(x,c,P),at(x,i3m,P)),
       par:at(x,c,PAR), dPar:pct(at(x,c,PAR),at(x,r,PAR)), w:at(x,c,W), ytw:x.ytw}));
   rows.sort((a,b)=>{const u=a[sortKey], v=b[sortKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*sortDir;});
-  const cols = [['name','Name','l'],['sector','Sector','l'],['cpn','Cpn %'],['mat','Maturity'],['px','Price'],['dRef','Δ vs comp.'],['d1w','Δ 1W'],['d1m','Δ 1M'],['d3m','Δ 3M'],['par','Par'],['dPar','Δ par'],['w','Weight %'],['spark','Price, 1Y']];
+  const cols = [['name','Name','l'],['sector',SEC,'l'],['cpn','Cpn %'],['mat','Maturity'],['px','Price'],['dRef','Δ vs comp.'],['d1w','Δ 1W'],['d1m','Δ 1M'],['d3m','Δ 3M'],['par','Par'],['dPar','Δ par'],['w','Weight %'],['spark','Price, 1Y']];
   $('#all').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-s="${k}">${l}${sortKey===k?(sortDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
-    rows.map(o=>`<tr data-k="${esc(o.x.key)}"><td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} <span class="tag">${esc(o.cpn??'')}% ${esc((o.mat||'').slice(0,4))}</span></td><td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.cpn,2)}</td><td>${o.mat?esc(o.mat):'–'}</td><td>${fmtN(o.px)}</td><td>${sgn(o.dRef)}</td><td>${sgn(o.d1w)}</td><td>${sgn(o.d1m)}</td><td>${sgn(o.d3m)}</td><td>${fmtM(o.par)}</td><td>${o.dPar&&Math.abs(o.dPar)>0.01?sgn(o.dPar,1):'<span class="mut">–</span>'}</td><td>${fmtN(o.w)}</td><td>${spark(o.x,c,P)}</td></tr>`).join('') + '</tbody>';
+    rows.map(o=>`<tr data-k="${esc(o.x.key)}"><td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} ${tag(o.x)}</td><td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.cpn,2)}</td><td>${o.mat?esc(o.mat):'–'}</td><td>${fmtN(o.px)}</td><td>${sgn(o.dRef)}</td><td>${sgn(o.d1w)}</td><td>${sgn(o.d1m)}</td><td>${sgn(o.d3m)}</td><td>${fmtM(o.par)}</td><td>${o.dPar&&Math.abs(o.dPar)>0.01?sgn(o.dPar,1):'<span class="mut">–</span>'}</td><td>${fmtN(o.w)}</td><td>${spark(o.x,c,P)}</td></tr>`).join('') + '</tbody>';
 }
 
 function spark(x, c, f=P){
@@ -285,8 +301,9 @@ function spark(x, c, f=P){
 
 function detail(key){
   const x = D.lines.find(l=>l.key===key); if(!x) return;
-  plot(x.name, `${x.isin} · ${x.sector} · ${x.loc} · coupon ${x.coupon??'–'}% · maturity ${x.maturity??'–'} · YTW ${x.ytw??'–'}%`,
-       x.h.map(h=>h?[h[P],h[PAR]]:null), ['Price (left axis)','Par held (right axis)'], [v=>fmtN(v,1), fmtM]);
+  const parts = [x.isin, HAS_SEC ? x.sector : null, x.loc, x.ccy, `coupon ${x.coupon??'–'}%`, `maturity ${x.maturity??'–'}`, x.ytw!=null ? `YTW ${x.ytw}%` : null];
+  plot(x.name, [...new Set(parts.filter(Boolean))].join(' · '),
+       x.h.map(h=>h?[h[P],h[PAR]]:null), ['Price (left axis)', `Par held${MULTI_CCY && x.ccy ? ', '+x.ccy : ''} (right axis)`], [v=>fmtN(v,1), fmtM]);
 }
 
 function detailIss(id){

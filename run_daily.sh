@@ -1,21 +1,22 @@
 #!/bin/bash
 # Run every weekday at 7:15, with a 13:00 catch-up run, by launchd (com.fixb.icvt-holdings).
-# 1) fill any missed days of the last 10, fetch today's holdings + regenerate index.html
+# 1) ICVT: fill any missed days of the last 10; all funds: fetch today's holdings + regenerate
+#    the reports (index.html = ICVT, gcvu.html = GCVU)
 # 2) commit the raw CSVs to main
-# 3) publish index.html to the gh-pages branch (single commit, overwritten each time)
+# 3) publish the reports to the gh-pages branch (single commit, overwritten each time)
 set -u
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 cd "$(dirname "$0")"
 echo "=== $(date '+%F %T')"
 /usr/bin/python3 icvt.py backfill --days 10 | grep -v "skipped"
-/usr/bin/python3 icvt.py daily || exit 1
+/usr/bin/python3 icvt.py daily || [ -f index.html ] || exit 1
 
 git add raw icvt.py report_template.html run_daily.sh README.md .gitignore
 git diff --cached --quiet || git commit -q -m "ICVT holdings $(date +%F)"
 git push -q origin main || echo "push to main failed"
 
 TMP=$(mktemp -d)
-cp index.html "$TMP/" && touch "$TMP/.nojekyll"
+cp index.html gcvu.html "$TMP/" 2>/dev/null; [ -f "$TMP/index.html" ] && touch "$TMP/.nojekyll"
 (
   cd "$TMP" && git init -q -b gh-pages && git add -A &&
   git -c user.name="$(git -C "$OLDPWD" config user.name)" -c user.email="$(git -C "$OLDPWD" config user.email)" \

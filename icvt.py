@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Daily tracker for the holdings of the iShares Convertible Bond ETF (ICVT).
+"""Daily tracker for the holdings of convertible bond ETFs:
+ICVT (iShares Convertible Bond ETF) and GCVU (SPDR FTSE Global Convertible Bond USD Hdg UCITS ETF).
 
-Usage:
-  python3 icvt.py fetch                # download the latest holdings file
-  python3 icvt.py fetch --date 20261210
-  python3 icvt.py backfill --days 90   # fill in history (business days)
-  python3 icvt.py backfill --since 2015-06-01   # full history since inception
-  python3 icvt.py report               # generate index.html
-  python3 icvt.py daily                # fetch + report (for the morning job)
-  python3 icvt.py rebuild              # rebuild icvt.db from raw/
+Usage (--fund defaults to ICVT):
+  python3 icvt.py fetch [--fund GCVU]  # download the latest holdings file
+  python3 icvt.py fetch --date 20261210          # ICVT only: a past date
+  python3 icvt.py backfill --days 90             # ICVT only: fill in history (business days)
+  python3 icvt.py backfill --since 2015-06-01    # ICVT only: full history since inception
+  python3 icvt.py report [--fund GCVU] # generate the fund's report page
+  python3 icvt.py daily                # fetch + report, all funds (for the morning job)
+  python3 icvt.py rebuild [--fund GCVU] # rebuild the fund's database from raw/
 
-Price: the iShares file has no price column. We compute an implied price
+ICVT price: the iShares file has no price column. We compute an implied price
 = Market Value / Par Value x 100 (% of par) for bonds,
 and Market Value / quantity for equity lines (preferreds, warrants).
+GCVU: State Street gives the price (% of par, local currency) and the market value in USD;
+it only publishes the latest file, so its history starts on Dec 17, 2026.
 """
 import argparse
 import csv
@@ -25,11 +28,11 @@ import sqlite3
 import sys
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DB = HERE / "icvt.db"
-REPORT = HERE / "index.html"
 RAW = HERE / "raw"
 
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -40,6 +43,8 @@ DATED_URL = ("https://www.blackrock.com/varnish-api/blk-one01-product-data/produ
              "api/v1/get-fund-document?appType=PRODUCT_PAGE&appSubType=ISHARES"
              "&targetSite=us-ishares&locale=en_US&portfolioId=272819&userType=individual"
              "&asOfDate={d}&component=holdings")
+GCVU_URL = ("https://www.ssga.com/library-content/products/fund-data/etfs/emea/"
+            "holdings-daily-emea-en-gcvux-i2.xlsx")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -83,12 +88,16 @@ def parse_date(s):
 
 
 def download(url):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/csv,*/*"})
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
     with urllib.request.urlopen(req, timeout=60) as r:
-        text = r.read().decode("utf-8-sig", errors="replace")
+        return r.read()
+
+
+def parse_ishares(data):
+    text = data.decode("utf-8-sig", errors="replace")
     if text.lstrip().startswith("<"):
         raise RuntimeError("iShares returned an HTML page instead of the CSV (URL changed?)")
-    return text
+    return parse(text)
 
 
 def parse(text):
@@ -139,23 +148,138 @@ def parse(text):
     return as_of, shares, list(agg.values())
 
 
-def connect():
-    con = sqlite3.connect(DB)
+def xlsx_rows(data):
+    """First sheet of an .xlsx as a list of {column letter: text} (stdlib only)."""
+    m = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    z = zipfile.ZipFile(io.BytesIO(data))
+    shared = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        shared = ["".join(t.text or "" for t in si.iter(m + "t"))
+                  for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall(m + "si")]
+    rows = []
+    for r in ET.fromstring(z.read("xl/worksheets/sheet1.xml")).iter(m + "row"):
+        out = {}
+        for c in r.findall(m + "c"):
+            col = re.match(r"[A-Z]+", c.get("r")).group()
+            v, t = c.find(m + "v"), c.get("t")
+            if t == "inlineStr":
+                out[col] = "".join(x.text or "" for x in c.iter(m + "t"))
+            elif v is not None:
+                out[col] = shared[int(v.text)] if t == "s" else v.text
+        rows.append(out)
+    return rows
+
+
+def parse_ssga(data):
+    """State Street daily holdings .xlsx (SPDR UCITS ETFs)."""
+    if not data.startswith(b"PK"):
+        raise RuntimeError("State Street returned something else than an .xlsx (URL changed?)")
+    rows = xlsx_rows(data)
+    meta, header, out = {}, None, []
+    for r in rows:
+        if header is None:
+            if r.get("A") == "ISIN" and r.get("C") == "Security Name":
+                header = {v: k for k, v in r.items()}
+            elif r.get("A", "").endswith(":"):
+                meta[r["A"][:-1].strip()] = r.get("B", "")
+            continue
+        g = lambda f: (r.get(header.get(f, "?")) or "").strip()
+        name = g("Security Name")
+        if not name or not g("Percent of Fund"):
+            break  # end of table (legal text)
+        isin = g("ISIN")
+        cash = isin in ("", "-") and name.lower().startswith("cash")
+        # "ALIBABA GROUP HOLDING 0.5 06/01/2031" -> "ALIBABA GROUP HOLDING"
+        short = re.sub(r"\s+[\d.]+\s+\d{2}/\d{2}/\d{4}$", "", name)
+        key = isin if isin not in ("", "-") else name
+        cusip = isin[2:11] if isin.startswith("US") and len(isin) == 12 else "-"
+        out.append(dict(
+            key=key, name=short, sector="", asset_class="Cash" if cash else "Fixed Income",
+            market_value=num(g("Base Market Value")), weight=num(g("Percent of Fund")),
+            par=num(g("PAR Value Local")), price=None if cash else num(g("Local Price")),
+            cusip=cusip, isin=isin, location=g("Country of Issue"), currency=g("Currency Local"),
+            coupon=num(g("Interest Rate")), maturity=parse_dmy(g("Maturity Date")),
+            ytm=None, ytw=None, duration=None))
+    agg = {}
+    for r in out:  # aggregate duplicate keys
+        if r["key"] in agg:
+            a = agg[r["key"]]
+            for f in ("market_value", "weight", "par"):
+                if r[f] is not None:
+                    a[f] = (a[f] or 0) + r[f]
+        else:
+            agg[r["key"]] = r
+    return parse_dmy(meta.get("Holdings As Of")), None, list(agg.values())
+
+
+def parse_dmy(s):
+    s = (s or "").strip()
+    try:
+        return dt.datetime.strptime(s, "%d-%b-%Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+FUNDS = {
+    "ICVT": dict(
+        parse=parse_ishares, latest=LATEST_URL, dated=DATED_URL,
+        db="icvt.db", report="index.html", raw="ICVT_{d}.csv.gz",
+        pack=lambda data: gzip.compress(data, mtime=0),  # deterministic: same content, same bytes
+        unpack=gzip.decompress,
+        page=dict(
+            ticker="ICVT", name="iShares Convertible Bond ETF",
+            about="ICVT is a passive iShares (BlackRock) ETF that tracks an index of U.S. dollar-denominated "
+                  "convertible bonds with more than $250 million outstanding. Convertibles are corporate bonds "
+                  "the holder can exchange for the issuer's shares: they pay a coupon like a bond and gain value "
+                  "when the stock rises, so the fund sits between equities and fixed income.",
+            facts=[["Benchmark", "Bloomberg U.S. Convertible Cash Pay Bond >$250MM Index", "(BCT5TRUU)"],
+                   ["Expense ratio", "0.20%"], ["Inception", "Jun 2, 2015"], ["Exchange", "Cboe BZX"],
+                   ["Distributions", "Monthly"]],
+            url="https://www.ishares.com/us/products/272819/ishares-convertible-bond-etf",
+            link="iShares fund page", price_note="Price = market value / par × 100 (implied price, % of par)",
+            source="Data: © BlackRock / iShares.")),
+    "GCVU": dict(
+        parse=parse_ssga, latest=GCVU_URL, dated=None,
+        db="gcvu.db", report="gcvu.html", raw="GCVU_{d}.xlsx",
+        pack=lambda data: data, unpack=lambda data: data,
+        page=dict(
+            ticker="GCVU", name="SPDR FTSE Global Convertible Bond USD Hdg UCITS ETF",
+            about="GCVU is a passive State Street SPDR UCITS ETF (Irish-domiciled, accumulating) that tracks the "
+                  "global convertible bond market: U.S., European and Asian convertibles in a dozen currencies, "
+                  "with the currency risk hedged back to U.S. dollars. It holds a sample of the index rather than "
+                  "every bond.",
+            facts=[["Benchmark", "FTSE Qualified Global Convertible Monthly Hedged (USD) Index"],
+                   ["TER", "0.55%"], ["Inception", "Jun 9, 2026"], ["Exchange", "London (GCVU LN)"],
+                   ["Income", "Accumulating"], ["Domicile", "Ireland"]],
+            url="https://www.ssga.com/uk/en_gb/institutional/etfs/"
+                "state-street-spdr-ftse-global-convertible-bond-usd-hdg-ucits-etf-acc-gcvux-i2",
+            link="State Street fund page",
+            price_note="Price = State Street price, % of par in the bond's currency · market values in USD",
+            source="Data: © State Street Global Advisors. State Street only publishes the latest file: "
+                   "history starts Dec 17, 2026. No sector data: countries are shown instead.")),
+}
+
+
+def connect(fund):
+    con = sqlite3.connect(HERE / FUNDS[fund]["db"])
     con.executescript(SCHEMA)
     return con
 
 
-def store(con, text):
-    as_of, shares, rows = parse(text)
+def store(con, fund, data):
+    """data: the file as downloaded (bytes)."""
+    F = FUNDS[fund]
+    as_of, shares, rows = F["parse"](data)
     if not as_of:
-        raise RuntimeError("'Fund Holdings as of' date not found")
+        raise RuntimeError("holdings date not found in the file")
     exists = con.execute("SELECT 1 FROM snapshots WHERE as_of=?", (as_of,)).fetchone()
     RAW.mkdir(exist_ok=True)
-    data = gzip.compress(text.encode("utf-8"), mtime=0)  # deterministic: same content, same bytes
-    path = RAW / f"ICVT_{as_of}.csv.gz"
-    if not path.exists() or path.read_bytes() != data:
-        path.write_bytes(data)
-    (RAW / f"ICVT_{as_of}.csv").unlink(missing_ok=True)  # old uncompressed copy
+    path = RAW / F["raw"].format(d=as_of)
+    # keep the existing raw file if its content is the same (no churn in git)
+    if not path.exists() or F["parse"](F["unpack"](path.read_bytes()))[2] != rows:
+        path.write_bytes(F["pack"](data))
+    if fund == "ICVT":
+        (RAW / f"ICVT_{as_of}.csv").unlink(missing_ok=True)  # old uncompressed copy
     con.execute("DELETE FROM holdings WHERE as_of=?", (as_of,))
     cols = ["key", "name", "sector", "asset_class", "market_value", "weight", "par", "price",
             "cusip", "isin", "location", "currency", "coupon", "maturity", "ytm", "ytw", "duration"]
@@ -170,14 +294,19 @@ def store(con, text):
 
 
 def cmd_fetch(args):
-    con = connect()
-    url = DATED_URL.format(d=args.date) if args.date else LATEST_URL
-    as_of, n, existed = store(con, download(url))
-    print(f"{as_of}: {n} lines {'(updated)' if existed else '(new)'}")
+    F = FUNDS[args.fund]
+    if args.date and not F["dated"]:
+        sys.exit(f"{args.fund}: only the latest file is published")
+    con = connect(args.fund)
+    url = F["dated"].format(d=args.date) if args.date else F["latest"]
+    as_of, n, existed = store(con, args.fund, download(url))
+    print(f"{args.fund} {as_of}: {n} lines {'(updated)' if existed else '(new)'}")
 
 
 def cmd_backfill(args):
-    con = connect()
+    if not FUNDS[args.fund]["dated"]:
+        sys.exit(f"{args.fund}: only the latest file is published, no history to backfill")
+    con = connect(args.fund)
     have = {r[0] for r in con.execute("SELECT as_of FROM snapshots")}
     day = dt.date.today()
     start = (dt.date.fromisoformat(args.since) if args.since
@@ -187,8 +316,8 @@ def cmd_backfill(args):
         if day.weekday() >= 5 or day.isoformat() in have:
             continue
         try:
-            text = download(DATED_URL.format(d=day.strftime("%Y%m%d")))
-            as_of, n, _ = store(con, text)
+            data = download(FUNDS[args.fund]["dated"].format(d=day.strftime("%Y%m%d")))
+            as_of, n, _ = store(con, args.fund, data)
             have.add(as_of)
             print(f"{day} -> {as_of}: {n} lines")
         except Exception as e:  # holidays, missing files…
@@ -244,7 +373,7 @@ def group_issuers(info, ids, series):
     return iss_of, names
 
 
-def build_data(con):
+def build_data(con, fund):
     all_dates = [r[0] for r in con.execute("SELECT as_of FROM snapshots ORDER BY as_of")]
     dates = report_dates(all_dates)
     idx = {d: i for i, d in enumerate(dates)}
@@ -254,17 +383,18 @@ def build_data(con):
     con.execute("DELETE FROM rd")
     con.executemany("INSERT INTO rd VALUES (?)", [(d,) for d in dates])
     series, info, ids = {}, {}, {}
-    for (as_of, key, name, sector, ac, w, par, price, isin, cusip, coupon, mat, ytw, loc) in con.execute(
-            "SELECT h.as_of,key,name,sector,asset_class,weight,par,price,isin,cusip,coupon,"
-            "maturity,ytw,location FROM holdings h JOIN rd USING(as_of) ORDER BY h.as_of"):
-        series.setdefault(key, {})[idx[as_of]] = (price, par, w)
+    for (as_of, key, name, sector, ac, w, par, price, mv, isin, cusip, coupon, mat, ytw, loc, ccy) in con.execute(
+            "SELECT h.as_of,key,name,sector,asset_class,weight,par,price,market_value,isin,cusip,coupon,"
+            "maturity,ytw,location,currency FROM holdings h JOIN rd USING(as_of) ORDER BY h.as_of"):
+        series.setdefault(key, {})[idx[as_of]] = (price, par, w, mv)
         info[key] = dict(name=name, sector=sector, ac=ac, isin=isin, coupon=coupon,
-                         maturity=mat, ytw=ytw, loc=loc)
+                         maturity=mat, ytw=ytw, loc=loc, ccy=ccy)
         ids.setdefault(key, set()).add(name)
         if cusip and len(cusip) >= 6 and cusip != "-":
             ids[key].add("#" + cusip[:6])
     iss_of, issuers = group_issuers(info, ids, series)
     r2 = lambda x, k: None if x is None else round(x, k)
+    with_mv = fund != "ICVT"
     out = []
     for key, s in series.items():
         lo, hi = min(s), max(s)
@@ -273,56 +403,66 @@ def build_data(con):
                         p=[r2(s[i][0], 3) if i in s else None for i in rng],
                         q=[None if i not in s or s[i][1] is None else int(round(s[i][1])) for i in rng],
                         w=[r2(s[i][2], 3) if i in s else None for i in rng]))
-    return dict(dates=dates, snaps=[snaps[d] for d in dates], lines=out, issuers=issuers,
+        if with_mv:  # par is in local currency: ship the USD market value
+            out[-1]["m"] = [None if i not in s or s[i][3] is None else int(round(s[i][3])) for i in rng]
+    return dict(fund=FUNDS[fund]["page"], funds=[[k, f["report"]] for k, f in FUNDS.items()],
+                dates=dates, snaps=[snaps[d] for d in dates], lines=out, issuers=issuers,
                 first=all_dates[0], ndays=len(all_dates),
                 daily_from=next((d for d in dates if d >= (dt.date.fromisoformat(dates[-1]) - dt.timedelta(days=365)).isoformat()), dates[0]),
                 generated=dt.datetime.now().isoformat(timespec="minutes"))
 
 
 def cmd_report(args):
-    con = connect()
-    data = build_data(con)
-    if not data["dates"]:
-        sys.exit("Empty database: run fetch or backfill first")
+    con = connect(args.fund)
+    if not con.execute("SELECT 1 FROM snapshots").fetchone():
+        sys.exit(f"{args.fund}: empty database, run fetch first")
+    data = build_data(con, args.fund)
     tpl = (HERE / "report_template.html").read_text(encoding="utf-8")
     html = tpl.replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":")))
-    REPORT.write_text(html, encoding="utf-8")
-    print(f"Report: {REPORT} ({len(data['dates'])} dates, {len(data['lines'])} lines)")
+    out = HERE / FUNDS[args.fund]["report"]
+    out.write_text(html, encoding="utf-8")
+    print(f"Report: {out} ({len(data['dates'])} dates, {len(data['lines'])} lines)")
 
 
 def cmd_rebuild(args):
-    con = connect()
-    for f in sorted(RAW.glob("ICVT_*.csv*")):
-        if f.suffix == ".gz":
-            with gzip.open(f, "rt", encoding="utf-8") as fh:
-                text = fh.read()
-        else:
-            text = f.read_text(encoding="utf-8")
-        as_of, n, _ = store(con, text)
+    F = FUNDS[args.fund]
+    con = connect(args.fund)
+    for f in sorted(RAW.glob(F["raw"].format(d="*"))):
+        as_of, n, _ = store(con, args.fund, F["unpack"](f.read_bytes()))
         print(f"{as_of}: {n} lines")
 
 
 def cmd_daily(args):
     args.date = None
-    try:
-        cmd_fetch(args)
-    except Exception as e:
-        print(f"Download failed: {e}", file=sys.stderr)
-    cmd_report(args)
+    failed = False
+    for fund in FUNDS:
+        args.fund = fund
+        try:
+            cmd_fetch(args)
+        except Exception as e:
+            print(f"{fund}: download failed: {e}", file=sys.stderr)
+        try:
+            cmd_report(args)
+        except (Exception, SystemExit) as e:
+            print(f"{fund}: report failed: {e}", file=sys.stderr)
+            failed = True
+    if failed:
+        sys.exit(1)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    fp = argparse.ArgumentParser(add_help=False)
+    fp.add_argument("--fund", default="ICVT", type=str.upper, choices=list(FUNDS))
     sp = p.add_subparsers(dest="cmd", required=True)
-    f = sp.add_parser("fetch"); f.add_argument("--date", help="YYYYMMDD"); f.set_defaults(fn=cmd_fetch)
-    b = sp.add_parser("backfill"); b.add_argument("--days", type=int, default=90)
+    f = sp.add_parser("fetch", parents=[fp]); f.add_argument("--date", help="YYYYMMDD"); f.set_defaults(fn=cmd_fetch)
+    b = sp.add_parser("backfill", parents=[fp]); b.add_argument("--days", type=int, default=90)
     b.add_argument("--since", help="YYYY-MM-DD, e.g. 2015-06-01 for the full history"); b.set_defaults(fn=cmd_backfill)
-    sp.add_parser("report").set_defaults(fn=cmd_report)
-    sp.add_parser("daily").set_defaults(fn=cmd_daily)
-    sp.add_parser("rebuild", help="rebuild icvt.db from raw/").set_defaults(fn=cmd_rebuild)
+    sp.add_parser("report", parents=[fp]).set_defaults(fn=cmd_report)
+    sp.add_parser("daily", help="fetch + report, all funds").set_defaults(fn=cmd_daily)
+    sp.add_parser("rebuild", parents=[fp], help="rebuild the fund's database from raw/").set_defaults(fn=cmd_rebuild)
     a = p.parse_args()
     a.fn(a)
-
 
 if __name__ == "__main__":
     main()
