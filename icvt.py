@@ -8,7 +8,8 @@ Usage (--fund defaults to ICVT):
   python3 icvt.py backfill --days 90             # ICVT only: fill in history (business days)
   python3 icvt.py backfill --since 2015-06-01    # ICVT only: full history since inception
   python3 icvt.py report [--fund GCVU] # generate the fund's report page
-  python3 icvt.py daily                # fetch + report, all funds (for the morning job)
+  python3 icvt.py daily                # fetch + report, all funds, + comparison (for the morning job)
+  python3 icvt.py compare              # generate compare.html (ICVT vs GCVU)
   python3 icvt.py rebuild [--fund GCVU] # rebuild the fund's database from raw/
 
 ICVT price: the iShares file has no price column. We compute an implied price
@@ -343,9 +344,22 @@ def clean_issuer_name(name):
     return re.sub(r"\s+(144A|REG ?S)$", "", name.strip(), flags=re.I)
 
 
+SUFFIXES = {"INC", "INCORPORATED", "CORP", "CORPORATION", "CO", "COMPANY", "LTD", "LIMITED", "PLC",
+            "SA", "AG", "NV", "SE", "LLC", "LP", "THE", "NEW", "HLDGS", "HOLDINGS", "HOLDING"}
+
+
+def name_key(name):
+    """Issuer name reduced for matching: 'SOUTHERN COMPANY (THE) 144A' and 'SOUTHERN CO' -> 'SOUTHERN'."""
+    words = re.sub(r"[^A-Z0-9 ]", " ", clean_issuer_name(name).upper().replace(".", "")).split()
+    while len(words) > 1 and words[-1] in SUFFIXES:
+        words.pop()
+    return " ".join(words)
+
+
 def group_issuers(info, ids, series):
-    """Group lines by issuer: same 6-character CUSIP prefix (issuer code) or same name
-    once '144A' is stripped. Cash and money-market lines are left out.
+    """Group lines by issuer: same 6-character CUSIP prefix (issuer code, tag '#xxxxxx'),
+    same ISIN (tag '@isin', across funds) or same name once '144A' and legal suffixes
+    (Inc, Ltd, Corp…) are stripped. Cash and money-market lines are left out.
     Returns ({key: issuer index}, [issuer names])."""
     parent = {}
 
@@ -357,7 +371,7 @@ def group_issuers(info, ids, series):
 
     keys = [k for k in info if info[k]["ac"] not in ("Cash", "Money Market")]
     for k in keys:
-        tags = {t if t.startswith("#") else "n:" + clean_issuer_name(t).upper() for t in ids[k]}
+        tags = {t if t[:1] in "#@" else "n:" + name_key(t) for t in ids[k]}
         for t in tags:
             parent[find(t)] = find("k:" + k)
     groups = {}
@@ -405,7 +419,7 @@ def build_data(con, fund):
                         w=[r2(s[i][2], 3) if i in s else None for i in rng]))
         if with_mv:  # par is in local currency: ship the USD market value
             out[-1]["m"] = [None if i not in s or s[i][3] is None else int(round(s[i][3])) for i in rng]
-    return dict(fund=FUNDS[fund]["page"], funds=[[k, f["report"]] for k, f in FUNDS.items()],
+    return dict(fund=FUNDS[fund]["page"], funds=[[k, f["report"]] for k, f in FUNDS.items()] + [["Compare", "compare.html"]],
                 dates=dates, snaps=[snaps[d] for d in dates], lines=out, issuers=issuers,
                 first=all_dates[0], ndays=len(all_dates),
                 daily_from=next((d for d in dates if d >= (dt.date.fromisoformat(dates[-1]) - dt.timedelta(days=365)).isoformat()), dates[0]),
@@ -422,6 +436,73 @@ def cmd_report(args):
     out = HERE / FUNDS[args.fund]["report"]
     out.write_text(html, encoding="utf-8")
     print(f"Report: {out} ({len(data['dates'])} dates, {len(data['lines'])} lines)")
+
+
+COMPARE = ("ICVT", "GCVU")
+
+
+def build_compare():
+    """Both funds on the dates they have in common, with issuers matched across funds."""
+    cons = {f: connect(f) for f in COMPARE}
+    common = sorted(set.intersection(*[{r[0] for r in c.execute("SELECT as_of FROM snapshots")}
+                                       for c in cons.values()]))
+    dates = report_dates(common)
+    if not dates:
+        return None
+    idx = {d: i for i, d in enumerate(dates)}
+    series, info, ids = {}, {}, {}
+    for fi, fund in enumerate(COMPARE):
+        con = cons[fund]
+        con.execute("CREATE TEMP TABLE IF NOT EXISTS rd(as_of TEXT PRIMARY KEY)")
+        con.execute("DELETE FROM rd")
+        con.executemany("INSERT INTO rd VALUES (?)", [(d,) for d in dates])
+        for (as_of, key, name, sector, ac, w, price, mv, isin, cusip, coupon, mat, loc, ccy) in con.execute(
+                "SELECT h.as_of,key,name,sector,asset_class,weight,price,market_value,isin,cusip,coupon,"
+                "maturity,location,currency FROM holdings h JOIN rd USING(as_of) ORDER BY h.as_of"):
+            k = f"{fi}:{key}"
+            series.setdefault(k, {})[idx[as_of]] = (price, None, w, mv)
+            info[k] = dict(f=fi, key=key, name=name, sector=sector, ac=ac, isin=isin, coupon=coupon,
+                           maturity=mat, loc=loc, ccy=ccy)
+            t = ids.setdefault(k, set())
+            t.add(name)
+            if cusip and len(cusip) >= 6 and cusip != "-":
+                t.add("#" + cusip[:6])
+            if isin and len(isin) == 12:
+                t.add("@" + isin)
+    # display name across funds: ICVT's first (cleaner names), else GCVU's
+    iss_of, names = group_issuers(info, ids, {k: {i + (0 if info[k]["f"] == 0 else -len(dates)): v
+                                                    for i, v in s_.items()} for k, s_ in series.items()})
+    # GCVU has no sectors: borrow the issuer's ICVT sector when it has one
+    iss_sector = {}
+    for k, x in info.items():
+        if x["f"] == 0 and x["sector"] and k in iss_of:
+            iss_sector.setdefault(iss_of[k], x["sector"])
+    r2 = lambda x, n: None if x is None else round(x, n)
+    lines = []
+    for k, s_ in series.items():
+        x = info[k]
+        lo, hi = min(s_), max(s_)
+        rng = range(lo, hi + 1)
+        lines.append(dict(f=x["f"], key=x["key"], name=clean_issuer_name(x["name"]), isin=x["isin"], ac=x["ac"],
+                          sector=x["sector"] or iss_sector.get(iss_of.get(k)) or "", loc=x["loc"], ccy=x["ccy"],
+                          coupon=x["coupon"], maturity=x["maturity"], iss=iss_of.get(k), s=lo,
+                          p=[r2(s_[i][0], 3) if i in s_ else None for i in rng],
+                          w=[r2(s_[i][2], 4) if i in s_ else None for i in rng],
+                          m=[None if i not in s_ or s_[i][3] is None else int(round(s_[i][3])) for i in rng]))
+    pages = {f: FUNDS[f]["page"] for f in COMPARE}
+    return dict(dates=dates, issuers=names, lines=lines,
+                funds=[dict(ticker=f, name=pages[f]["name"], report=FUNDS[f]["report"]) for f in COMPARE],
+                generated=dt.datetime.now().isoformat(timespec="minutes"))
+
+
+def cmd_compare(args):
+    data = build_compare()
+    if not data:
+        sys.exit("compare: the funds have no date in common yet")
+    tpl = (HERE / "compare_template.html").read_text(encoding="utf-8")
+    out = HERE / "compare.html"
+    out.write_text(tpl.replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":"))), encoding="utf-8")
+    print(f"Comparison: {out} ({len(data['dates'])} dates, {len(data['issuers'])} issuers)")
 
 
 def cmd_rebuild(args):
@@ -446,6 +527,11 @@ def cmd_daily(args):
         except (Exception, SystemExit) as e:
             print(f"{fund}: report failed: {e}", file=sys.stderr)
             failed = True
+    try:
+        cmd_compare(args)
+    except (Exception, SystemExit) as e:
+        print(f"compare failed: {e}", file=sys.stderr)
+        failed = True
     if failed:
         sys.exit(1)
 
@@ -459,7 +545,8 @@ def main():
     b = sp.add_parser("backfill", parents=[fp]); b.add_argument("--days", type=int, default=90)
     b.add_argument("--since", help="YYYY-MM-DD, e.g. 2015-06-01 for the full history"); b.set_defaults(fn=cmd_backfill)
     sp.add_parser("report", parents=[fp]).set_defaults(fn=cmd_report)
-    sp.add_parser("daily", help="fetch + report, all funds").set_defaults(fn=cmd_daily)
+    sp.add_parser("daily", help="fetch + report, all funds, + comparison").set_defaults(fn=cmd_daily)
+    sp.add_parser("compare", help="generate compare.html (ICVT vs GCVU)").set_defaults(fn=cmd_compare)
     sp.add_parser("rebuild", parents=[fp], help="rebuild the fund's database from raw/").set_defaults(fn=cmd_rebuild)
     a = p.parse_args()
     a.fn(a)

@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ICVT vs GCVU – comparison</title>
+<style>
+:root{--bg:#fbfbfa;--card:#fff;--ink:#1d1d1b;--mut:#6b6b66;--line:#e6e5e0;--up:#1a7f4b;--dn:#c0392b;--acc:#2f5d9e;--hl:#f3f2ee;--f0:#2f5d9e;--f1:#b8661f}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--ink:#ecebe6;--mut:#9a9992;--line:#33332f;--up:#4cc38a;--dn:#ef6f61;--acc:#7aa7e6;--hl:#262624;--f0:#7aa7e6;--f1:#e39a52}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:20px 28px 8px}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:15px;margin:0 0 10px}
+.sub{color:var(--mut);font-size:13px}
+.about{max-width:900px;margin:6px 0 10px;font-size:14px}
+a{color:var(--acc)}
+nav.funds{display:flex;gap:6px;margin:0 0 10px}
+nav.funds a{padding:3px 10px;border:1px solid var(--line);border-radius:14px;text-decoration:none;font-size:13px;font-weight:600}
+nav.funds a.on{background:var(--acc);border-color:var(--acc);color:var(--card)}
+main{padding:8px 28px 40px;display:grid;gap:18px;min-width:0}
+.card{min-width:0;overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.ctrl{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+select,input{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.kpi .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.kpi .l{color:var(--mut);font-size:12px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:18px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-size:12px;color:var(--mut);font-weight:600;cursor:pointer;user-select:none;position:sticky;top:0;background:var(--card)}
+td:first-child,th:first-child,td.l,th.l{text-align:left}
+td.nm{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+tbody tr:hover{background:var(--hl)}
+tr[data-i]{cursor:pointer}
+tr.sub td{background:var(--hl);font-size:13px}
+tr.sub td:first-child{padding-left:26px}
+.tw{display:inline-block;width:12px;color:var(--mut)}
+.up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:9px;background:var(--hl);color:var(--mut)}
+.f0{color:var(--f0)}.f1{color:var(--f1)}
+.ft{display:inline-block;font-size:11px;font-weight:700;padding:0 6px;border-radius:9px;color:var(--card)}
+.ft.f0{background:var(--f0)}.ft.f1{background:var(--f1)}
+.scroll{max-height:620px;overflow:auto}
+.bars{display:inline-block;width:120px;vertical-align:middle}
+.bars i{display:block;height:5px;border-radius:3px;margin:1px 0}
+.empty{color:var(--mut);font-style:italic;padding:6px 0}
+#trend svg{width:100%;height:auto}
+.legend span{margin-right:14px;font-size:12px}
+.legend i{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px}
+@media (max-width:900px){
+  header{padding:16px 16px 6px} main{padding:6px 16px 30px;gap:14px}
+  td.nm{max-width:170px} th,td{padding:5px 6px}
+  #iss th:nth-child(2),#iss td:nth-child(2),#same th:nth-child(2),#same td:nth-child(2){display:none}
+  .bars{width:70px}
+}
+@media (max-width:600px){
+  body{font-size:13px} h1{font-size:17px}
+  header{padding:12px 12px 4px} main{padding:4px 10px 24px;gap:10px}
+  .card{padding:12px} th,td{padding:5px 4px}
+  select,input{font-size:16px} .ctrl{gap:8px} .kpi .v{font-size:17px}
+  td.nm{max-width:125px} .scroll{max-height:70vh}
+  .bars{display:none}
+  #same th:nth-child(3),#same td:nth-child(3),#same th:nth-child(4),#same td:nth-child(4){display:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <nav class="funds" id="funds"></nav>
+  <h1 id="h1"></h1>
+  <p class="about" id="about"></p>
+  <div class="sub" id="meta"></div>
+</header>
+<main>
+  <section class="card ctrl">
+    <label>Date: <select id="dCur"></select></label>
+    <span class="sub">Weights are % of each fund. Overlap = Σ over issuers of the smaller of the two weights.</span>
+  </section>
+
+  <section class="card kpis" id="kpis"></section>
+
+  <section class="card" id="trendCard">
+    <h2>Overlap over time</h2>
+    <div class="legend" id="tLeg"></div>
+    <div id="trend"></div>
+  </section>
+
+  <section class="card">
+    <div class="ctrl" style="margin-bottom:10px">
+      <h2 style="margin:0">Issuers</h2>
+      <select id="iFilt">
+        <option value="all">All issuers</option>
+        <option value="both">In both funds</option>
+        <option value="0">Only in A</option>
+        <option value="1">Only in B</option>
+      </select>
+      <input id="qi" placeholder="Search issuer, sector, country…" size="28">
+      <span class="sub" id="iCount"></span>
+    </div>
+    <div class="scroll"><table id="iss"></table></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card"><h2>By sector</h2><div class="sub" style="margin-bottom:6px">GCVU has no sector data: its lines take the sector of the same issuer in ICVT, the rest is “Not in ICVT”.</div><div id="bSec"></div></div>
+    <div class="card"><h2>By country</h2><div class="sub" style="margin-bottom:6px">Not quite like for like: iShares gives the country of risk, State Street the country of issue (e.g. Alibaba: China vs Cayman Islands).</div><div id="bLoc"></div></div>
+    <div class="card"><h2>By currency</h2><div id="bCcy"></div></div>
+    <div class="card"><h2>By maturity year</h2><div id="bMat"></div></div>
+  </section>
+
+  <section class="card">
+    <div class="ctrl" style="margin-bottom:10px">
+      <h2 style="margin:0">Same bonds in both funds</h2>
+      <span class="sub" id="sCount"></span>
+    </div>
+    <div class="sub" style="margin-bottom:8px">Same ISIN. ICVT price is implied (market value / par); GCVU price is State Street's. A gap usually means different pricing sources or times.</div>
+    <div class="scroll"><table id="same"></table></div>
+  </section>
+</main>
+<script>
+const D = /*__DATA__*/null;
+const $ = s => document.querySelector(s);
+const fmtN = (x, d=2) => x==null ? '–' : x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmtM = x => x==null ? '–' : Math.abs(x)<1e6 ? Math.round(x/1e3).toLocaleString('en-US')+'K' : (x/1e6).toLocaleString('en-US',{maximumFractionDigits:1})+'M';
+const sgn = (x, d=2, suf='%') => x==null ? '<span class="mut">–</span>' : `<span class="${x>0?'up':x<0?'dn':''}">${x>0?'+':''}${fmtN(x,d)}${suf}</span>`;
+const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmtD = d => new Date(d+'T12:00').toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'});
+const n = D.dates.length, T = D.dates.map(d => Date.parse(d+'T12:00Z'));
+const [A, B] = D.funds.map(f => f.ticker);
+const ft = f => `<span class="ft f${f}">${esc(D.funds[f].ticker)}</span>`;
+const at = (x, i, k) => { const j = i - x.s; return j>=0 && j<x[k].length ? x[k][j] : null; };
+const held = (x, i) => at(x, i, 'w') != null;
+const BOND = x => x.ac !== 'Cash' && x.ac !== 'Money Market';
+
+// header
+document.title = `${A} vs ${B} – comparison`;
+$('#h1').textContent = `${A} vs ${B} – how much do the two convertible ETFs overlap?`;
+$('#about').textContent = `${A} (${D.funds[0].name}) holds U.S. dollar convertibles only; ${B} (${D.funds[1].name}) is global and hedged to USD. `
+  + `Issuers are matched across the two funds by ISIN, by CUSIP issuer code and by name (without "144A", "Inc", "Ltd"…), so a company counts once even when the funds hold different bonds of it.`;
+$('#funds').innerHTML = D.funds.map(f => `<a href="${esc(f.report)}">${esc(f.ticker)}</a>`).join('') + '<a href="compare.html" class="on">Compare</a>';
+$('#meta').textContent = `${n} common date${n>1?'s':''} (${fmtD(D.dates[0])} – ${fmtD(D.dates[n-1])}) · ${B} history starts Dec 17, 2026 · report generated ${D.generated.replace('T',' ')}`;
+$('#iFilt').options[2].text = `Only in ${A}`; $('#iFilt').options[3].text = `Only in ${B}`;
+$('#tLeg').innerHTML = `<span><i style="background:var(--acc)"></i>Overlap, % (left axis)</span><span><i style="background:var(--mut)"></i>Common issuers (right axis)</span>`;
+const sel = $('#dCur');
+sel.innerHTML = D.dates.map((d,i)=>`<option value="${i}">${fmtD(d)}</option>`).reverse().join('');
+sel.value = n-1;
+
+// issuers: per date, weight in each fund
+const ISS = D.issuers.map((name,id) => ({id, name, lines:[]}));
+D.lines.forEach(x => { if (x.iss!=null) ISS[x.iss].lines.push(x); });
+function issW(g, i){
+  const w = [0,0], m = [0,0], k = [0,0];
+  for (const x of g.lines){ const v = at(x,i,'w'); if (v!=null){ w[x.f]+=v; m[x.f]+=at(x,i,'m')||0; k[x.f]++; } }
+  return {w, m, k};
+}
+function overlap(i){
+  let o=0, c=0, inA=0, inB=0, nA=0, nB=0;
+  for (const g of ISS){ const {w,k} = issW(g,i);
+    if (k[0]) nA++; if (k[1]) nB++;
+    if (k[0] && k[1]){ c++; o+=Math.min(w[0],w[1]); inA+=w[0]; inB+=w[1]; } }
+  return {o, c, inA, inB, nA, nB};
+}
+
+const openIss = new Set();
+let iKey='mx', iDir=-1, sKey='w0', sDir=-1;
+
+function render(){
+  const c = +sel.value;
+  const ov = overlap(c);
+  const sameIsin = sameBonds(c);
+  const sw = [0,1].map(f => sameIsin.reduce((a,o)=>a+(o.w[f]||0),0));
+  const kp = [
+    ['Overlap', fmtN(ov.o,1)+'%', `Σ min(weight ${A}, weight ${B}) by issuer`],
+    ['Common issuers', ov.c, `of ${ov.nA} in ${A} · ${ov.nB} in ${B}`],
+    [`${A} in common issuers`, fmtN(ov.inA,1)+'%', `${A} only: ${fmtN(100-ov.inA,1)}% (incl. cash)`],
+    [`${B} in common issuers`, fmtN(ov.inB,1)+'%', `${B} only: ${fmtN(100-ov.inB,1)}% (incl. cash)`],
+    ['Same bonds (ISIN)', sameIsin.length, `${fmtN(sw[0],1)}% of ${A} · ${fmtN(sw[1],1)}% of ${B}`],
+  ];
+  $('#kpis').innerHTML = kp.map(([l,v,s]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="sub">${s}</div></div>`).join('');
+  renderIss(); renderBreak(c); renderSame(); trend();
+}
+
+function issRows(c){
+  return ISS.map(g => {
+    const {w, m, k} = issW(g, c);
+    if (!k[0] && !k[1]) return null;
+    const big = g.lines.filter(x=>held(x,c)).sort((a,b)=>at(b,c,'w')-at(a,c,'w'))[0];
+    return {g, name:g.name, sector: big.sector || '', loc: big.loc || '', w0:k[0]?w[0]:null, w1:k[1]?w[1]:null,
+            d: w[1]-w[0], mn: Math.min(w[0],w[1]), mx: Math.max(w[0],w[1]), k, both: k[0]>0 && k[1]>0};
+  }).filter(Boolean);
+}
+
+function sortRows(rows, key, dir){
+  rows.sort((a,b)=>{const u=a[key], v=b[key]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*dir;});
+}
+const head = (cols, key, dir, attr) => `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" ${attr}="${k}">${l}${key===k?(dir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead>`;
+
+function renderIss(){
+  const c = +sel.value, q = $('#qi').value.trim().toLowerCase(), flt = $('#iFilt').value;
+  let rows = issRows(c).filter(o => flt==='all' || (flt==='both' ? o.both : (o.k[+flt] && !o.k[1-flt])))
+    .filter(o => !q || (o.name+' '+o.sector+' '+o.loc).toLowerCase().includes(q));
+  sortRows(rows, iKey, iDir);
+  $('#iCount').textContent = `${rows.length} issuers`;
+  const cols = [['name','Issuer','l'],['sector','Sector','l'],['w0',`${A} %`],['w1',`${B} %`],['d',`Δ ${B} − ${A}`],['mn','Overlap %'],['bars','']];
+  const mxAll = Math.max(...rows.map(o=>o.mx), 0.01);
+  const lineRow = x => `<tr class="sub"><td class="nm" title="${esc(x.name)} · ${esc(x.isin)}">${ft(x.f)} ${esc(x.name)} <span class="tag">${esc(x.coupon??'')}% ${esc((x.maturity||'').slice(0,4))}${x.ccy&&x.ccy!=='USD'?' · '+esc(x.ccy):''}</span></td><td class="l mut">${esc(x.isin)}</td><td>${x.f===0?fmtN(at(x,c,'w')):''}</td><td>${x.f===1?fmtN(at(x,c,'w')):''}</td><td class="mut">price ${fmtN(at(x,c,'p'))}</td><td></td><td></td></tr>`;
+  $('#iss').innerHTML = head(cols, iKey, iDir, 'data-is') + '<tbody>' + rows.map(o => {
+    const open = openIss.has(o.g.id);
+    const bars = `<span class="bars"><i style="width:${(o.w0||0)/mxAll*100}%;background:var(--f0)"></i><i style="width:${(o.w1||0)/mxAll*100}%;background:var(--f1)"></i></span>`;
+    let h = `<tr data-i="${o.g.id}"><td class="nm" title="${esc(o.name)}"><span class="tw">${open?'▾':'▸'}</span>${esc(o.name)}</td><td class="l mut">${esc(o.sector||o.loc)}</td>`
+      + `<td class="f0">${o.w0==null?'<span class="mut">–</span>':fmtN(o.w0)}</td><td class="f1">${o.w1==null?'<span class="mut">–</span>':fmtN(o.w1)}</td>`
+      + `<td>${sgn(o.d,2,' pp')}</td><td>${o.both?fmtN(o.mn):'<span class="mut">–</span>'}</td><td>${bars}</td></tr>`;
+    if (open) h += o.g.lines.filter(x=>held(x,c)).sort((a,b)=>a.f-b.f || at(b,c,'w')-at(a,c,'w')).map(lineRow).join('');
+    return h;
+  }).join('') + '</tbody>';
+}
+
+function breakdown(c, field){
+  const acc = {};
+  for (const x of D.lines){ if (!BOND(x) || !held(x,c)) continue;
+    let k = field==='mat' ? (x.maturity||'').slice(0,4) || 'n/a' : (x[field] || (field==='sector' ? 'Not in ICVT' : 'n/a'));
+    (acc[k] ||= [0,0])[x.f] += at(x,c,'w'); }
+  return Object.entries(acc);
+}
+function renderBreak(c){
+  const tbl = (el, field, top) => {
+    let rows = breakdown(c, field);
+    if (field==='mat') rows.sort((a,b)=>a[0].localeCompare(b[0]));
+    else rows.sort((a,b)=>Math.max(...b[1])-Math.max(...a[1]));
+    let rest = null;
+    if (top && rows.length > top){ const r = rows.slice(top); rows = rows.slice(0, top);
+      rest = ['Other', [r.reduce((a,x)=>a+x[1][0],0), r.reduce((a,x)=>a+x[1][1],0)]]; rows.push(rest); }
+    const mx = Math.max(...rows.map(r=>Math.max(...r[1])), 0.01);
+    $(el).innerHTML = `<table><thead><tr><th class="l">${field==='mat'?'Year':''}</th><th>${A} %</th><th>${B} %</th><th>Δ</th><th></th></tr></thead><tbody>` +
+      rows.map(([k,[a,b]]) => `<tr><td class="l">${esc(k)}</td><td class="f0">${fmtN(a,1)}</td><td class="f1">${fmtN(b,1)}</td><td>${sgn(b-a,1,' pp')}</td><td><span class="bars"><i style="width:${a/mx*100}%;background:var(--f0)"></i><i style="width:${b/mx*100}%;background:var(--f1)"></i></span></td></tr>`).join('') + '</tbody></table>';
+  };
+  tbl('#bSec','sector',14); tbl('#bLoc','loc',12); tbl('#bCcy','ccy',8); tbl('#bMat','mat',0);
+}
+
+function sameBonds(c){
+  const by = {};
+  for (const x of D.lines) if (BOND(x) && held(x,c) && x.isin && x.isin.length===12) (by[x.isin] ||= [null,null])[x.f] = x;
+  return Object.values(by).filter(p => p[0] && p[1]).map(([a,b]) => {
+    const pa = at(a,c,'p'), pb = at(b,c,'p');
+    return {a, b, name:a.name, isin:a.isin, w:[at(a,c,'w'), at(b,c,'w')], w0:at(a,c,'w'), w1:at(b,c,'w'),
+            pa, pb, dp: pa&&pb ? (pb/pa-1)*100 : null, adp: pa&&pb ? Math.abs(pb/pa-1)*100 : null};
+  });
+}
+function renderSame(){
+  const c = +sel.value, rows = sameBonds(c);
+  sortRows(rows, sKey, sDir);
+  $('#sCount').textContent = `${rows.length} bonds`;
+  const cols = [['name','Bond','l'],['isin','ISIN','l'],['w0',`${A} %`],['w1',`${B} %`],['pa',`${A} price`],['pb',`${B} price`],['adp','Price gap']];
+  $('#same').innerHTML = head(cols, sKey, sDir, 'data-ss') + '<tbody>' + rows.map(o =>
+    `<tr><td class="nm" title="${esc(o.name)}">${esc(o.name)} <span class="tag">${esc(o.a.coupon??'')}% ${esc((o.a.maturity||'').slice(0,4))}</span></td><td class="l mut">${esc(o.isin)}</td>`
+    + `<td class="f0">${fmtN(o.w0)}</td><td class="f1">${fmtN(o.w1)}</td><td>${fmtN(o.pa)}</td><td>${fmtN(o.pb)}</td><td>${o.adp!=null && o.adp<0.005 ? '<span class="mut">0.00%</span>' : sgn(o.dp)}</td></tr>`).join('') + '</tbody>';
+}
+
+function trend(){
+  if (n < 2){ $('#trend').innerHTML = `<div class="empty">Only one common date so far (${B} history starts Dec 17, 2026): the chart appears from the second day.</div>`; $('#tLeg').style.display='none'; return; }
+  const pts = D.dates.map((d,i) => ({i, ...overlap(i)}));
+  const W=Math.max(320,$('#trend').clientWidth||900),H=W<600?200:230,m={l:44,r:44,t:10,b:28};
+  const rng = a => {let lo=Math.min(...a),hi=Math.max(...a); if(hi===lo){lo-=1;hi+=1;} const pad=(hi-lo)*.1; return [lo-pad,hi+pad];};
+  const [ol,oh] = rng(pts.map(p=>p.o));
+  // whole numbers on the right axis: at least 4 apart so the 5 ticks don't repeat
+  let cl = Math.min(...pts.map(p=>p.c)), ch = Math.max(...pts.map(p=>p.c));
+  if (ch-cl < 4){ const mid=Math.round((cl+ch)/2); cl=mid-2; ch=mid+2; } else { cl=Math.floor(cl-(ch-cl)*.1); ch=Math.ceil(ch+(ch-cl)*.1); }
+  const t0=T[0], t1=Math.max(T[n-1], t0+864e5);
+  const sx = i => m.l + (T[i]-t0)/(t1-t0)*(W-m.l-m.r), sy = (v,lo,hi) => m.t + (1-(v-lo)/(hi-lo))*(H-m.t-m.b);
+  let ax='';
+  for (let k=0;k<=4;k++){ const v=ol+(oh-ol)*k/4, y=sy(v,ol,oh);
+    ax+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${m.l-6}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)">${fmtN(v,1)}</text><text x="${W-m.r+6}" y="${y+4}" font-size="11" fill="var(--mut)">${Math.round(cl+(ch-cl)*k/4)}</text>`; }
+  const nt = Math.min(n, Math.max(2, Math.floor(W/110)));
+  for (let k=0;k<nt;k++){ const t=t0+(t1-t0)*k/(nt-1), xx=m.l+(t-t0)/(t1-t0)*(W-m.l-m.r);
+    ax+=`<text x="${xx.toFixed(1)}" y="${H-8}" text-anchor="${k===0?'start':k===nt-1?'end':'middle'}" font-size="11" fill="var(--mut)">${new Date(t).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})}</text>`; }
+  const line = (f,lo,hi) => pts.map(p=>`${sx(p.i).toFixed(1)},${sy(p[f],lo,hi).toFixed(1)}`).join(' ');
+  $('#trend').innerHTML = `<svg viewBox="0 0 ${W} ${H}">${ax}<polyline fill="none" stroke="var(--mut)" stroke-dasharray="4 3" stroke-width="1.5" points="${line('c',cl,ch)}"/><polyline fill="none" stroke="var(--acc)" stroke-width="2" points="${line('o',ol,oh)}"/></svg>`;
+}
+
+document.addEventListener('click', e => {
+  const ti = e.target.closest('th[data-is]');
+  if (ti){ const k=ti.dataset.is; if (k==='bars') return; iDir = iKey===k ? -iDir : (['name','sector'].includes(k)?1:-1); iKey=k; renderIss(); return; }
+  const ts = e.target.closest('th[data-ss]');
+  if (ts){ const k=ts.dataset.ss; sDir = sKey===k ? -sDir : (['name','isin'].includes(k)?1:-1); sKey=k; renderSame(); return; }
+  const ir = e.target.closest('tr[data-i]');
+  if (ir){ const id=+ir.dataset.i; openIss.has(id)?openIss.delete(id):openIss.add(id); renderIss(); }
+});
+sel.onchange = render;
+$('#qi').oninput = $('#iFilt').onchange = renderIss;
+render();
+</script>
+</body>
+</html>
