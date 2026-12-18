@@ -36,6 +36,32 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
 #detail svg{width:100%;height:auto}
 .legend span{margin-right:14px;font-size:12px}
 .legend i{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px}
+#all td:first-child,#all th:first-child{position:sticky;left:0;background:var(--card);z-index:1;box-shadow:1px 0 0 var(--line)}
+#all th:first-child{z-index:2}
+#all tbody tr:hover td:first-child{background:var(--hl)}
+/* iPad mini & tablettes portrait */
+@media (max-width:900px){
+  header{padding:16px 16px 6px} main{padding:6px 16px 30px;gap:14px}
+  #all th:nth-child(2),#all td:nth-child(2),#all th:nth-child(3),#all td:nth-child(3),#all th:nth-child(4),#all td:nth-child(4),#all th:nth-child(9),#all td:nth-child(9),#all th:nth-child(13),#all td:nth-child(13){display:none}
+  td.nm{max-width:170px}
+  th,td{padding:5px 6px}
+  .tag{display:block;width:max-content;margin-top:1px}
+}
+/* iPhone */
+@media (max-width:600px){
+  body{font-size:13px} h1{font-size:17px}
+  header{padding:12px 12px 4px} main{padding:4px 10px 24px;gap:10px}
+  .card{padding:12px}
+  th,td{padding:5px 4px}
+  select,input{font-size:16px}
+  .ctrl{gap:8px}
+  .kpi .v{font-size:17px}
+  #all th:nth-child(7),#all td:nth-child(7),#all th:nth-child(9),#all td:nth-child(9),#all th:nth-child(10),#all td:nth-child(10),#all th:nth-child(11),#all td:nth-child(11),#all th:nth-child(13),#all td:nth-child(13){display:none}
+  .grid2 th:nth-child(4),.grid2 td:nth-child(4){display:none}
+  td.nm{max-width:125px}
+  .tag{display:block;width:max-content;margin-top:1px}
+  .scroll{max-height:70vh}
+}
 </style>
 </head>
 <body>
@@ -149,7 +175,7 @@ function renderAll(){
   rows.sort((a,b)=>{const u=a[sortKey], v=b[sortKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*sortDir;});
   const cols = [['name','Nom','l'],['sector','Secteur','l'],['cpn','Cpn %'],['mat','Échéance'],['px','Prix'],['dRef','Δ vs comp.'],['d1w','Δ 1 sem'],['d1m','Δ 1 mois'],['d3m','Δ 3 mois'],['par','Nominal'],['dPar','Δ nominal'],['w','Poids %'],['spark','Historique prix']];
   $('#all').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-s="${k}">${l}${sortKey===k?(sortDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
-    rows.map(o=>`<tr data-k="${esc(o.x.key)}"><td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)}</td><td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.cpn,2)}</td><td>${o.mat?esc(o.mat):'–'}</td><td>${fmtN(o.px)}</td><td>${sgn(o.dRef)}</td><td>${sgn(o.d1w)}</td><td>${sgn(o.d1m)}</td><td>${sgn(o.d3m)}</td><td>${fmtM(o.par)}</td><td>${o.dPar&&Math.abs(o.dPar)>0.01?sgn(o.dPar,1):'<span class="mut">–</span>'}</td><td>${fmtN(o.w)}</td><td>${spark(o.x,c)}</td></tr>`).join('') + '</tbody>';
+    rows.map(o=>`<tr data-k="${esc(o.x.key)}"><td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} <span class="tag">${esc(o.cpn??'')}% ${esc((o.mat||'').slice(0,4))}</span></td><td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.cpn,2)}</td><td>${o.mat?esc(o.mat):'–'}</td><td>${fmtN(o.px)}</td><td>${sgn(o.dRef)}</td><td>${sgn(o.d1w)}</td><td>${sgn(o.d1m)}</td><td>${sgn(o.d3m)}</td><td>${fmtM(o.par)}</td><td>${o.dPar&&Math.abs(o.dPar)>0.01?sgn(o.dPar,1):'<span class="mut">–</span>'}</td><td>${fmtN(o.w)}</td><td>${spark(o.x,c)}</td></tr>`).join('') + '</tbody>';
 }
 
 function spark(x, c){
@@ -167,7 +193,7 @@ function detail(key){
   $('#detail').style.display='block';
   $('#dTitle').textContent = x.name;
   $('#dSub').textContent = `${x.isin} · ${x.sector} · ${x.loc} · coupon ${x.coupon??'–'}% · échéance ${x.maturity??'–'} · YTW ${x.ytw??'–'}%`;
-  const W=900,H=260,m={l:50,r:60,t:10,b:28};
+  const W=Math.max(320,$('#dChart').clientWidth||900),H=W<600?220:260,m={l:44,r:54,t:10,b:28};
   const pts = x.h.map((h,i)=>h?{i,p:h[P],par:h[PAR]}:null).filter(Boolean);
   const pr = pts.map(p=>p.p).filter(v=>v!=null), pa = pts.map(p=>p.par).filter(v=>v!=null);
   const rng = a => {let lo=Math.min(...a),hi=Math.max(...a); if(hi===lo){lo-=1;hi+=1;} const pad=(hi-lo)*.08; return [lo-pad,hi+pad];};
@@ -177,7 +203,7 @@ function detail(key){
   const line = (f,lo,hi) => pts.filter(p=>p[f]!=null).map(p=>`${sx(p.i).toFixed(1)},${sy(p[f],lo,hi).toFixed(1)}`).join(' ');
   let ax='';
   for(let k=0;k<=4;k++){const v=pl+(ph-pl)*k/4, y=sy(v,pl,ph); ax+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${m.l-6}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)">${fmtN(v,1)}</text><text x="${W-m.r+6}" y="${y+4}" font-size="11" fill="var(--mut)">${fmtM(ql+(qh-ql)*k/4)}</text>`;}
-  const step = Math.max(1, Math.ceil(n/8));
+  const step = Math.max(1, Math.ceil(n/Math.max(3,Math.floor(W/110))));
   for(let i=0;i<n;i+=step) ax+=`<text x="${sx(i)}" y="${H-8}" text-anchor="middle" font-size="11" fill="var(--mut)">${D.dates[i].slice(5)}</text>`;
   $('#dChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}">${ax}<polyline fill="none" stroke="var(--mut)" stroke-dasharray="4 3" stroke-width="1.5" points="${line('par',ql,qh)}"/><polyline fill="none" stroke="var(--acc)" stroke-width="2" points="${line('p',pl,ph)}"/></svg>`;
   $('#detail').scrollIntoView({behavior:'smooth',block:'start'});
