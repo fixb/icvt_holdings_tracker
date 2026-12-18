@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Suivi quotidien des holdings de l'ETF iShares Convertible Bond (ICVT).
+"""Daily tracker for the holdings of the iShares Convertible Bond ETF (ICVT).
 
-Usage :
-  python3 icvt.py fetch                # récupère le dernier fichier de holdings
+Usage:
+  python3 icvt.py fetch                # download the latest holdings file
   python3 icvt.py fetch --date 20261210
-  python3 icvt.py backfill --days 90   # remplit l'historique (jours ouvrés)
-  python3 icvt.py report               # génère index.html
-  python3 icvt.py daily                # fetch + report (pour la tâche du matin)
-  python3 icvt.py rebuild              # reconstruit icvt.db depuis raw/
+  python3 icvt.py backfill --days 90   # fill in history (business days)
+  python3 icvt.py report               # generate index.html
+  python3 icvt.py daily                # fetch + report (for the morning job)
+  python3 icvt.py rebuild              # rebuild icvt.db from raw/
 
-Prix : le fichier iShares ne donne pas de prix. On calcule un prix implicite
-= Market Value / Par Value x 100 (en % du nominal) pour les obligations,
-et Market Value / quantité pour les lignes actions (préférentielles, warrants).
+Price: the iShares file has no price column. We compute an implied price
+= Market Value / Par Value x 100 (% of par) for bonds,
+and Market Value / quantity for equity lines (preferreds, warrants).
 """
 import argparse
 import csv
@@ -84,7 +84,7 @@ def download(url):
     with urllib.request.urlopen(req, timeout=60) as r:
         text = r.read().decode("utf-8-sig", errors="replace")
     if text.lstrip().startswith("<"):
-        raise RuntimeError("iShares a renvoyé une page HTML au lieu du CSV (URL changée ?)")
+        raise RuntimeError("iShares returned an HTML page instead of the CSV (URL changed?)")
     return text
 
 
@@ -99,7 +99,7 @@ def parse(text):
         if len(row) >= 2:
             meta[row[0].strip()] = row[1].strip()
     if header_idx is None:
-        raise RuntimeError("En-tête des holdings introuvable")
+        raise RuntimeError("Holdings header not found")
     as_of = parse_date(meta.get("Fund Holdings as of"))
     shares = num(meta.get("Shares Outstanding"))
     rows = []
@@ -107,7 +107,7 @@ def parse(text):
     for r in reader:
         name = (r.get("Name") or "").strip()
         if not name or r.get("Asset Class") is None:
-            break  # fin du tableau (texte légal)
+            break  # end of table (legal text)
         mv, par = num(r.get("Market Value")), num(r.get("Par Value"))
         ac = (r.get("Asset Class") or "").strip()
         price = None
@@ -123,7 +123,7 @@ def parse(text):
             maturity=parse_date(r.get("Maturity")), ytm=num(r.get("YTM (%)")),
             ytw=num(r.get("Yield to Worst (%)")), duration=num(r.get("Duration")),
         ))
-    # Agréger d'éventuels doublons de clé (ex. plusieurs lignes de cash)
+    # Aggregate any duplicate keys (e.g. several cash lines)
     agg = {}
     for r in rows:
         if r["key"] in agg:
@@ -145,7 +145,7 @@ def connect():
 def store(con, text):
     as_of, shares, rows = parse(text)
     if not as_of:
-        raise RuntimeError("Date 'Fund Holdings as of' introuvable")
+        raise RuntimeError("'Fund Holdings as of' date not found")
     exists = con.execute("SELECT 1 FROM snapshots WHERE as_of=?", (as_of,)).fetchone()
     RAW.mkdir(exist_ok=True)
     (RAW / f"ICVT_{as_of}.csv").write_text(text, encoding="utf-8")
@@ -166,7 +166,7 @@ def cmd_fetch(args):
     con = connect()
     url = DATED_URL.format(d=args.date) if args.date else LATEST_URL
     as_of, n, existed = store(con, download(url))
-    print(f"{as_of}: {n} lignes {'(mis à jour)' if existed else '(nouveau)'}")
+    print(f"{as_of}: {n} lines {'(updated)' if existed else '(new)'}")
 
 
 def cmd_backfill(args):
@@ -181,13 +181,13 @@ def cmd_backfill(args):
             text = download(DATED_URL.format(d=day.strftime("%Y%m%d")))
             as_of, n, _ = store(con, text)
             have.add(as_of)
-            print(f"{day} -> {as_of}: {n} lignes")
-        except Exception as e:  # jours fériés, fichiers manquants…
-            print(f"{day}: ignoré ({e})")
+            print(f"{day} -> {as_of}: {n} lines")
+        except Exception as e:  # holidays, missing files…
+            print(f"{day}: skipped ({e})")
         time.sleep(0.4)
 
 
-# ---------------------------------------------------------------- rapport
+# ---------------------------------------------------------------- report
 
 def build_data(con):
     dates = [r[0] for r in con.execute("SELECT as_of FROM snapshots ORDER BY as_of")]
@@ -216,18 +216,18 @@ def cmd_report(args):
     con = connect()
     data = build_data(con)
     if not data["dates"]:
-        sys.exit("Base vide : lancez d'abord fetch ou backfill")
+        sys.exit("Empty database: run fetch or backfill first")
     tpl = (HERE / "report_template.html").read_text(encoding="utf-8")
     html = tpl.replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":")))
     REPORT.write_text(html, encoding="utf-8")
-    print(f"Rapport : {REPORT} ({len(data['dates'])} dates, {len(data['lines'])} lignes)")
+    print(f"Report: {REPORT} ({len(data['dates'])} dates, {len(data['lines'])} lines)")
 
 
 def cmd_rebuild(args):
     con = connect()
     for f in sorted(RAW.glob("ICVT_*.csv")):
         as_of, n, _ = store(con, f.read_text(encoding="utf-8"))
-        print(f"{as_of}: {n} lignes")
+        print(f"{as_of}: {n} lines")
 
 
 def cmd_daily(args):
@@ -235,18 +235,18 @@ def cmd_daily(args):
     try:
         cmd_fetch(args)
     except Exception as e:
-        print(f"Échec du téléchargement : {e}", file=sys.stderr)
+        print(f"Download failed: {e}", file=sys.stderr)
     cmd_report(args)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True)
-    f = sp.add_parser("fetch"); f.add_argument("--date", help="AAAAMMJJ"); f.set_defaults(fn=cmd_fetch)
+    f = sp.add_parser("fetch"); f.add_argument("--date", help="YYYYMMDD"); f.set_defaults(fn=cmd_fetch)
     b = sp.add_parser("backfill"); b.add_argument("--days", type=int, default=90); b.set_defaults(fn=cmd_backfill)
     sp.add_parser("report").set_defaults(fn=cmd_report)
     sp.add_parser("daily").set_defaults(fn=cmd_daily)
-    sp.add_parser("rebuild", help="reconstruit icvt.db depuis raw/").set_defaults(fn=cmd_rebuild)
+    sp.add_parser("rebuild", help="rebuild icvt.db from raw/").set_defaults(fn=cmd_rebuild)
     a = p.parse_args()
     a.fn(a)
 

@@ -1,11 +1,11 @@
-# Suivi des holdings ICVT (iShares Convertible Bond ETF)
+# ICVT holdings tracker (iShares Convertible Bond ETF)
 
-Rapport en ligne : https://fixb.github.io/icvt_holdings_tracker/
+Live report: https://fixb.github.io/icvt_holdings_tracker/
 
-- `icvt.py` : télécharge le fichier de holdings iShares, l'ajoute à une base SQLite (`icvt.db`, non versionnée) et génère `index.html`.
-- `raw/` : les CSV bruts quotidiens (la base peut être reconstruite à partir d'eux).
-- `run_daily.sh` : lancé chaque jour de semaine à 7h15 par launchd ; commit des CSV et publication du rapport sur la branche `gh-pages`.
+- `icvt.py`: downloads the iShares holdings file, stores it in a SQLite database (`icvt.db`, not versioned) and generates `index.html`.
+- `raw/`: the daily raw CSV files (the database can be rebuilt from them with `python3 icvt.py rebuild`).
+- `run_daily.sh`: run every weekday at 7:15 by launchd; commits the CSVs and publishes the report to the `gh-pages` branch.
 
-Prix = valeur de marché / nominal × 100 (prix implicite, % du pair).
+Price = market value / par × 100 (implied price, % of par).
 
-Données : © BlackRock / iShares.
+Data: © BlackRock / iShares.

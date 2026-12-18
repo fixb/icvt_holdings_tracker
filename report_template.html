@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ICVT – suivi des holdings</title>
+<title>ICVT – holdings tracker</title>
 <style>
 :root{--bg:#fbfbfa;--card:#fff;--ink:#1d1d1b;--mut:#6b6b66;--line:#e6e5e0;--up:#1a7f4b;--dn:#c0392b;--acc:#2f5d9e;--hl:#f3f2ee}
 @media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--ink:#ecebe6;--mut:#9a9992;--line:#33332f;--up:#4cc38a;--dn:#ef6f61;--acc:#7aa7e6;--hl:#262624}}
@@ -39,7 +39,7 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
 #all td:first-child,#all th:first-child{position:sticky;left:0;background:var(--card);z-index:1;box-shadow:1px 0 0 var(--line)}
 #all th:first-child{z-index:2}
 #all tbody tr:hover td:first-child{background:var(--hl)}
-/* iPad mini & tablettes portrait */
+/* iPad mini & portrait tablets */
 @media (max-width:900px){
   header{padding:16px 16px 6px} main{padding:6px 16px 30px;gap:14px}
   #all th:nth-child(2),#all td:nth-child(2),#all th:nth-child(3),#all td:nth-child(3),#all th:nth-child(4),#all td:nth-child(4),#all th:nth-child(9),#all td:nth-child(9),#all th:nth-child(13),#all td:nth-child(13){display:none}
@@ -66,39 +66,39 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
 </head>
 <body>
 <header>
-  <h1>iShares Convertible Bond ETF (ICVT) – suivi des holdings</h1>
+  <h1>iShares Convertible Bond ETF (ICVT) – holdings tracker</h1>
   <div class="sub" id="meta"></div>
 </header>
 <main>
   <section class="card ctrl">
-    <label>Date : <select id="dCur"></select></label>
-    <label>Comparer à : <select id="dRef"></select></label>
-    <span class="sub">Prix = valeur de marché / nominal × 100 (prix implicite, % du pair)</span>
+    <label>Date: <select id="dCur"></select></label>
+    <label>Compare to: <select id="dRef"></select></label>
+    <span class="sub">Price = market value / par × 100 (implied price, % of par)</span>
   </section>
 
   <section class="card kpis" id="kpis"></section>
 
   <section class="grid2">
-    <div class="card"><h2>Entrées dans le portefeuille</h2><div id="adds"></div></div>
-    <div class="card"><h2>Sorties du portefeuille</h2><div id="exits"></div></div>
-    <div class="card"><h2>Nominal augmenté (achats)</h2><div id="buys"></div></div>
-    <div class="card"><h2>Nominal réduit (ventes)</h2><div id="sells"></div></div>
-    <div class="card"><h2>Plus fortes hausses de prix</h2><div id="gain"></div></div>
-    <div class="card"><h2>Plus fortes baisses de prix</h2><div id="loss"></div></div>
+    <div class="card"><h2>New positions</h2><div id="adds"></div></div>
+    <div class="card"><h2>Exited positions</h2><div id="exits"></div></div>
+    <div class="card"><h2>Par increased (buys)</h2><div id="buys"></div></div>
+    <div class="card"><h2>Par reduced (sells)</h2><div id="sells"></div></div>
+    <div class="card"><h2>Top price gainers</h2><div id="gain"></div></div>
+    <div class="card"><h2>Top price decliners</h2><div id="loss"></div></div>
   </section>
 
   <section class="card" id="detail">
     <h2 id="dTitle"></h2>
     <div class="sub" id="dSub"></div>
-    <div class="legend"><span><i style="background:var(--acc)"></i>Prix (axe gauche)</span><span><i style="background:var(--mut)"></i>Nominal détenu (axe droit)</span></div>
+    <div class="legend"><span><i style="background:var(--acc)"></i>Price (left axis)</span><span><i style="background:var(--mut)"></i>Par held (right axis)</span></div>
     <div id="dChart"></div>
   </section>
 
   <section class="card">
     <div class="ctrl" style="margin-bottom:10px">
-      <h2 style="margin:0">Toutes les lignes</h2>
-      <input id="q" placeholder="Rechercher (nom, ISIN, secteur)…" size="32">
-      <label><input type="checkbox" id="onlyFI" checked> Obligations convertibles seulement</label>
+      <h2 style="margin:0">All holdings</h2>
+      <input id="q" placeholder="Search (name, ISIN, sector)…" size="32">
+      <label><input type="checkbox" id="onlyFI" checked> Convertible bonds only</label>
     </div>
     <div class="scroll"><table id="all"></table></div>
   </section>
@@ -106,12 +106,12 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
 <script>
 const D = /*__DATA__*/null;
 const $ = s => document.querySelector(s);
-const fmtN = (x, d=2) => x==null ? '–' : x.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d});
-const fmtM = x => x==null ? '–' : (x/1e6).toLocaleString('fr-FR',{maximumFractionDigits:1})+' M';
+const fmtN = (x, d=2) => x==null ? '–' : x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmtM = x => x==null ? '–' : (x/1e6).toLocaleString('en-US',{maximumFractionDigits:1})+'M';
 const pct = (a,b) => (a==null||b==null||b===0) ? null : (a/b-1)*100;
 const sgn = (x, d=2, suf='%') => x==null ? '<span class="mut">–</span>' : `<span class="${x>0?'up':x<0?'dn':''}">${x>0?'+':''}${fmtN(x,d)}${suf}</span>`;
 const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const fmtD = d => new Date(d+'T12:00').toLocaleDateString('fr-FR',{day:'2-digit',month:'short',year:'numeric'});
+const fmtD = d => new Date(d+'T12:00').toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'});
 // h[i] = [price, par, weight, mv]
 const P=0, PAR=1, W=2, MV=3;
 const n = D.dates.length;
@@ -121,7 +121,7 @@ function fill(sel, def){
   sel.value = def;
 }
 fill($('#dCur'), n-1); fill($('#dRef'), Math.max(0,n-2));
-$('#meta').textContent = `${n} date(s) en base : ${fmtD(D.dates[0])} → ${fmtD(D.dates[n-1])} · rapport généré le ${D.generated.replace('T',' ')}`;
+$('#meta').textContent = `${n} date(s) in database: ${fmtD(D.dates[0])} → ${fmtD(D.dates[n-1])} · report generated ${D.generated.replace('T',' ')}`;
 
 function lookbackIdx(c, days){
   const t = new Date(D.dates[c]); t.setDate(t.getDate()-days);
@@ -133,9 +133,9 @@ function render(){
   const c = +$('#dCur').value, r = +$('#dRef').value;
   const sc = D.snaps[c], sr = D.snaps[r];
   $('#kpis').innerHTML = [
-    ['Lignes', sc.n, sc.n - sr.n, 0, ''],
-    ['Actif total (USD)', fmtM(sc.mv), pct(sc.mv, sr.mv), 2, '%'],
-    ['Parts en circulation', fmtM(sc.shares), pct(sc.shares, sr.shares), 2, '%'],
+    ['Holdings', sc.n, sc.n - sr.n, 0, ''],
+    ['Total assets (USD)', fmtM(sc.mv), pct(sc.mv, sr.mv), 2, '%'],
+    ['Shares outstanding', fmtM(sc.shares), pct(sc.shares, sr.shares), 2, '%'],
   ].map(([l,v,dv,dd,suf]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="sub">${sgn(dv,dd,suf)} vs ${fmtD(D.dates[r])}</div></div>`).join('');
 
   const L = D.lines.filter(x => x.ac !== 'Cash' && x.ac !== 'Money Market');
@@ -148,16 +148,16 @@ function render(){
   const sells = parCh.filter(o=>o.d<0).sort((a,b)=>a.d*(a.x.h[c][P]||100)-b.d*(b.x.h[c][P]||100));
   const mv = both.filter(x=>x.ac==='Fixed Income').map(x => ({x, p: pct(x.h[c][P], x.h[r][P])})).filter(o=>o.p!=null);
 
-  const lst = (arr, cols, head) => arr.length ? `<table><thead><tr>${head.map((h,i)=>`<th class="${i?'':'l'}">${h}</th>`).join('')}</tr></thead><tbody>${arr.slice(0,15).map(cols).join('')}</tbody></table>${arr.length>15?`<div class="sub">+ ${arr.length-15} autres</div>`:''}` : '<div class="empty">Aucun</div>';
+  const lst = (arr, cols, head) => arr.length ? `<table><thead><tr>${head.map((h,i)=>`<th class="${i?'':'l'}">${h}</th>`).join('')}</tr></thead><tbody>${arr.slice(0,15).map(cols).join('')}</tbody></table>${arr.length>15?`<div class="sub">+ ${arr.length-15} more</div>`:''}` : '<div class="empty">None</div>';
   const nm = x => `<td class="nm" data-k="${esc(x.key)}" title="${esc(x.name)}">${esc(x.name)} <span class="tag">${esc(x.coupon??'')}% ${esc((x.maturity||'').slice(0,4))}</span></td>`;
-  $('#adds').innerHTML = lst(adds, x=>`<tr data-k="${esc(x.key)}">${nm(x)}<td>${fmtN(x.h[c][P])}</td><td>${fmtM(x.h[c][PAR])}</td><td>${fmtN(x.h[c][W])}%</td></tr>`, ['Nom','Prix','Nominal','Poids']);
-  $('#exits').innerHTML = lst(exits, x=>`<tr data-k="${esc(x.key)}">${nm(x)}<td>${fmtN(x.h[r][P])}</td><td>${fmtM(x.h[r][PAR])}</td><td>${fmtN(x.h[r][W])}%</td></tr>`, ['Nom','Dernier prix','Nominal','Poids']);
+  $('#adds').innerHTML = lst(adds, x=>`<tr data-k="${esc(x.key)}">${nm(x)}<td>${fmtN(x.h[c][P])}</td><td>${fmtM(x.h[c][PAR])}</td><td>${fmtN(x.h[c][W])}%</td></tr>`, ['Name','Price','Par','Weight']);
+  $('#exits').innerHTML = lst(exits, x=>`<tr data-k="${esc(x.key)}">${nm(x)}<td>${fmtN(x.h[r][P])}</td><td>${fmtM(x.h[r][PAR])}</td><td>${fmtN(x.h[r][W])}%</td></tr>`, ['Name','Last price','Par','Weight']);
   const pc = o=>`<tr data-k="${esc(o.x.key)}">${nm(o.x)}<td>${fmtM(o.x.h[r][PAR])} → ${fmtM(o.x.h[c][PAR])}</td><td>${sgn(o.p,1)}</td><td>${fmtN(o.x.h[c][W])}%</td></tr>`;
-  $('#buys').innerHTML = lst(buys, pc, ['Nom','Nominal','Δ','Poids']);
-  $('#sells').innerHTML = lst(sells, pc, ['Nom','Nominal','Δ','Poids']);
+  $('#buys').innerHTML = lst(buys, pc, ['Name','Par','Δ','Weight']);
+  $('#sells').innerHTML = lst(sells, pc, ['Name','Par','Δ','Weight']);
   const mc = o=>`<tr data-k="${esc(o.x.key)}">${nm(o.x)}<td>${fmtN(o.x.h[r][P])} → ${fmtN(o.x.h[c][P])}</td><td>${sgn(o.p)}</td><td>${fmtN(o.x.h[c][W])}%</td></tr>`;
-  $('#gain').innerHTML = lst(mv.filter(o=>o.p>0).sort((a,b)=>b.p-a.p), mc, ['Nom','Prix','Δ prix','Poids']);
-  $('#loss').innerHTML = lst(mv.filter(o=>o.p<0).sort((a,b)=>a.p-b.p), mc, ['Nom','Prix','Δ prix','Poids']);
+  $('#gain').innerHTML = lst(mv.filter(o=>o.p>0).sort((a,b)=>b.p-a.p), mc, ['Name','Price','Δ price','Weight']);
+  $('#loss').innerHTML = lst(mv.filter(o=>o.p<0).sort((a,b)=>a.p-b.p), mc, ['Name','Price','Δ price','Weight']);
   renderAll();
 }
 
@@ -173,7 +173,7 @@ function renderAll(){
       dRef:pct(at(x,c,P),at(x,r,P)), d1w:pct(at(x,c,P),at(x,i1w,P)), d1m:pct(at(x,c,P),at(x,i1m,P)), d3m:pct(at(x,c,P),at(x,i3m,P)),
       par:at(x,c,PAR), dPar:pct(at(x,c,PAR),at(x,r,PAR)), w:at(x,c,W), ytw:x.ytw}));
   rows.sort((a,b)=>{const u=a[sortKey], v=b[sortKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*sortDir;});
-  const cols = [['name','Nom','l'],['sector','Secteur','l'],['cpn','Cpn %'],['mat','Échéance'],['px','Prix'],['dRef','Δ vs comp.'],['d1w','Δ 1 sem'],['d1m','Δ 1 mois'],['d3m','Δ 3 mois'],['par','Nominal'],['dPar','Δ nominal'],['w','Poids %'],['spark','Historique prix']];
+  const cols = [['name','Name','l'],['sector','Sector','l'],['cpn','Cpn %'],['mat','Maturity'],['px','Price'],['dRef','Δ vs comp.'],['d1w','Δ 1W'],['d1m','Δ 1M'],['d3m','Δ 3M'],['par','Par'],['dPar','Δ par'],['w','Weight %'],['spark','Price history']];
   $('#all').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-s="${k}">${l}${sortKey===k?(sortDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
     rows.map(o=>`<tr data-k="${esc(o.x.key)}"><td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} <span class="tag">${esc(o.cpn??'')}% ${esc((o.mat||'').slice(0,4))}</span></td><td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.cpn,2)}</td><td>${o.mat?esc(o.mat):'–'}</td><td>${fmtN(o.px)}</td><td>${sgn(o.dRef)}</td><td>${sgn(o.d1w)}</td><td>${sgn(o.d1m)}</td><td>${sgn(o.d3m)}</td><td>${fmtM(o.par)}</td><td>${o.dPar&&Math.abs(o.dPar)>0.01?sgn(o.dPar,1):'<span class="mut">–</span>'}</td><td>${fmtN(o.w)}</td><td>${spark(o.x,c)}</td></tr>`).join('') + '</tbody>';
 }
@@ -192,7 +192,7 @@ function detail(key){
   const x = D.lines.find(l=>l.key===key); if(!x) return;
   $('#detail').style.display='block';
   $('#dTitle').textContent = x.name;
-  $('#dSub').textContent = `${x.isin} · ${x.sector} · ${x.loc} · coupon ${x.coupon??'–'}% · échéance ${x.maturity??'–'} · YTW ${x.ytw??'–'}%`;
+  $('#dSub').textContent = `${x.isin} · ${x.sector} · ${x.loc} · coupon ${x.coupon??'–'}% · maturity ${x.maturity??'–'} · YTW ${x.ytw??'–'}%`;
   const W=Math.max(320,$('#dChart').clientWidth||900),H=W<600?220:260,m={l:44,r:54,t:10,b:28};
   const pts = x.h.map((h,i)=>h?{i,p:h[P],par:h[PAR]}:null).filter(Boolean);
   const pr = pts.map(p=>p.p).filter(v=>v!=null), pa = pts.map(p=>p.par).filter(v=>v!=null);
