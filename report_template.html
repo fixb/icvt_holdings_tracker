@@ -13,6 +13,11 @@ header{padding:20px 28px 8px}
 h1{font-size:20px;margin:0 0 4px}
 h2{font-size:15px;margin:0 0 10px}
 .sub{color:var(--mut);font-size:13px}
+.about{max-width:900px;margin:6px 0 10px;font-size:14px}
+.facts{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0 0 10px;padding:0;list-style:none;font-size:13px}
+.facts li span{color:var(--mut);margin-right:5px}
+.facts b{font-weight:600;font-variant-numeric:tabular-nums}
+a{color:var(--acc)}
 main{padding:8px 28px 40px;display:grid;gap:18px;min-width:0}
 .card{min-width:0;overflow-x:auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
@@ -72,6 +77,18 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
 <body>
 <header>
   <h1>iShares Convertible Bond ETF (ICVT) – holdings tracker</h1>
+  <p class="about">ICVT is a passive iShares (BlackRock) ETF that tracks an index of U.S. dollar-denominated convertible bonds with more than $250 million outstanding.
+    Convertibles are corporate bonds the holder can exchange for the issuer's shares: they pay a coupon like a bond and gain value when the stock rises,
+    so the fund sits between equities and fixed income.</p>
+  <ul class="facts">
+    <li><span>Benchmark</span><b>Bloomberg U.S. Convertible Cash Pay Bond &gt;$250MM Index</b> (BCT5TRUU)</li>
+    <li><span>Expense ratio</span><b>0.20%</b></li>
+    <li><span>Inception</span><b>Jun 2, 2015</b></li>
+    <li><span>Exchange</span><b>Cboe BZX</b></li>
+    <li><span>Distributions</span><b>Monthly</b></li>
+    <li><a href="https://www.ishares.com/us/products/272819/ishares-convertible-bond-etf" target="_blank" rel="noopener">iShares fund page ↗</a></li>
+  </ul>
+  <ul class="facts" id="live"></ul>
   <div class="sub" id="meta"></div>
 </header>
 <main>
@@ -152,6 +169,18 @@ ISS.forEach(g => {
   }
 });
 const openIss = new Set();
+
+{ // fund snapshot on the latest date
+  const s = D.snaps[n-1], k = n-1;
+  const held = ISS.filter(g => g.h[k]).length;
+  const sec = {}; D.lines.forEach(x => { if (x.h[k] && x.ac==='Fixed Income') sec[x.sector] = (sec[x.sector]||0) + (x.h[k][W]||0); });
+  const top3 = Object.entries(sec).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([n,w])=>`${esc(n)} ${Math.round(w)}%`).join(', ');
+  const cash = D.lines.filter(x => (x.ac==='Cash'||x.ac==='Money Market') && x.h[k]).reduce((a,x)=>a+(x.h[k][W]||0),0);
+  $('#live').innerHTML = [
+    ['Net assets', '$'+fmtM(s.mv)], ['NAV / share ≈', '$'+fmtN(s.mv/s.shares)], ['Shares outstanding', fmtM(s.shares)],
+    ['Holdings', s.n], ['Issuers', held], ['Cash', fmtN(cash,1)+'%'], ['Top sectors', top3], ['As of', fmtD(D.dates[k])],
+  ].map(([l,v]) => `<li><span>${l}</span><b>${v}</b></li>`).join('');
+}
 
 function fill(sel, def){
   sel.innerHTML = D.dates.map((d,i)=>`<option value="${i}">${fmtD(d)}</option>`).reverse().join('');
