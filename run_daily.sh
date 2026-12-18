@@ -1,12 +1,13 @@
 #!/bin/bash
-# Run every weekday at 7:15 by launchd (com.fixb.icvt-holdings).
-# 1) fetch today's holdings + regenerate index.html
+# Run every weekday at 7:15, with a 13:00 catch-up run, by launchd (com.fixb.icvt-holdings).
+# 1) fill any missed days of the last 10, fetch today's holdings + regenerate index.html
 # 2) commit the raw CSVs to main
 # 3) publish index.html to the gh-pages branch (single commit, overwritten each time)
 set -u
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 cd "$(dirname "$0")"
 echo "=== $(date '+%F %T')"
+/usr/bin/python3 icvt.py backfill --days 10 | grep -v "skipped"
 /usr/bin/python3 icvt.py daily || exit 1
 
 git add raw icvt.py report_template.html run_daily.sh README.md .gitignore
