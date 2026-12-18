@@ -20,6 +20,7 @@ import gzip
 import datetime as dt
 import io
 import json
+import re
 import sqlite3
 import sys
 import time
@@ -209,6 +210,40 @@ def report_dates(all_dates, daily_days=365):
     return [d for d in all_dates if d in keep]
 
 
+def clean_issuer_name(name):
+    return re.sub(r"\s+(144A|REG ?S)$", "", name.strip(), flags=re.I)
+
+
+def group_issuers(info, ids, series):
+    """Group lines by issuer: same 6-character CUSIP prefix (issuer code) or same name
+    once '144A' is stripped. Cash and money-market lines are left out.
+    Returns ({key: issuer index}, [issuer names])."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    keys = [k for k in info if info[k]["ac"] not in ("Cash", "Money Market")]
+    for k in keys:
+        tags = {t if t.startswith("#") else "n:" + clean_issuer_name(t).upper() for t in ids[k]}
+        for t in tags:
+            parent[find(t)] = find("k:" + k)
+    groups = {}
+    for k in keys:
+        groups.setdefault(find("k:" + k), []).append(k)
+    iss_of, names = {}, []
+    for members in groups.values():
+        # display name: the largest line on the most recent date any member is held
+        best = max(members, key=lambda k: (max(series[k]), series[k][max(series[k])][2] or 0))
+        for k in members:
+            iss_of[k] = len(names)
+        names.append(clean_issuer_name(info[best]["name"]))
+    return iss_of, names
+
+
 def build_data(con):
     all_dates = [r[0] for r in con.execute("SELECT as_of FROM snapshots ORDER BY as_of")]
     dates = report_dates(all_dates)
@@ -218,23 +253,27 @@ def build_data(con):
     con.execute("CREATE TEMP TABLE IF NOT EXISTS rd(as_of TEXT PRIMARY KEY)")
     con.execute("DELETE FROM rd")
     con.executemany("INSERT INTO rd VALUES (?)", [(d,) for d in dates])
-    series, info = {}, {}
-    for (as_of, key, name, sector, ac, w, par, price, isin, coupon, mat, ytw, loc) in con.execute(
-            "SELECT h.as_of,key,name,sector,asset_class,weight,par,price,isin,coupon,"
+    series, info, ids = {}, {}, {}
+    for (as_of, key, name, sector, ac, w, par, price, isin, cusip, coupon, mat, ytw, loc) in con.execute(
+            "SELECT h.as_of,key,name,sector,asset_class,weight,par,price,isin,cusip,coupon,"
             "maturity,ytw,location FROM holdings h JOIN rd USING(as_of) ORDER BY h.as_of"):
         series.setdefault(key, {})[idx[as_of]] = (price, par, w)
         info[key] = dict(name=name, sector=sector, ac=ac, isin=isin, coupon=coupon,
                          maturity=mat, ytw=ytw, loc=loc)
+        ids.setdefault(key, set()).add(name)
+        if cusip and len(cusip) >= 6 and cusip != "-":
+            ids[key].add("#" + cusip[:6])
+    iss_of, issuers = group_issuers(info, ids, series)
     r2 = lambda x, k: None if x is None else round(x, k)
     out = []
     for key, s in series.items():
         lo, hi = min(s), max(s)
         rng = range(lo, hi + 1)
-        out.append(dict(key=key, **info[key], s=lo,
+        out.append(dict(key=key, **info[key], s=lo, iss=iss_of.get(key),
                         p=[r2(s[i][0], 3) if i in s else None for i in rng],
                         q=[None if i not in s or s[i][1] is None else int(round(s[i][1])) for i in rng],
                         w=[r2(s[i][2], 3) if i in s else None for i in rng]))
-    return dict(dates=dates, snaps=[snaps[d] for d in dates], lines=out,
+    return dict(dates=dates, snaps=[snaps[d] for d in dates], lines=out, issuers=issuers,
                 first=all_dates[0], ndays=len(all_dates),
                 daily_from=next((d for d in dates if d >= (dt.date.fromisoformat(dates[-1]) - dt.timedelta(days=365)).isoformat()), dates[0]),
                 generated=dt.datetime.now().isoformat(timespec="minutes"))

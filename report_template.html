@@ -39,12 +39,16 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
 #all td:first-child,#all th:first-child{position:sticky;left:0;background:var(--card);z-index:1;box-shadow:1px 0 0 var(--line)}
 #all th:first-child{z-index:2}
 #all tbody tr:hover td:first-child{background:var(--hl)}
+#iss tr.sub td{background:var(--hl);font-size:13px}
+#iss tr.sub td:first-child{padding-left:26px}
+#iss .tw{display:inline-block;width:12px;color:var(--mut)}
 /* iPad mini & portrait tablets */
 @media (max-width:900px){
   header{padding:16px 16px 6px} main{padding:6px 16px 30px;gap:14px}
   #all th:nth-child(2),#all td:nth-child(2),#all th:nth-child(3),#all td:nth-child(3),#all th:nth-child(4),#all td:nth-child(4),#all th:nth-child(9),#all td:nth-child(9),#all th:nth-child(13),#all td:nth-child(13){display:none}
   td.nm{max-width:170px}
   th,td{padding:5px 6px}
+  #iss th:nth-child(2),#iss td:nth-child(2),#iss th:nth-child(8),#iss td:nth-child(8){display:none}
   .tag{display:block;width:max-content;margin-top:1px}
 }
 /* iPhone */
@@ -59,6 +63,7 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
   #all th:nth-child(7),#all td:nth-child(7),#all th:nth-child(9),#all td:nth-child(9),#all th:nth-child(10),#all td:nth-child(10),#all th:nth-child(11),#all td:nth-child(11),#all th:nth-child(13),#all td:nth-child(13){display:none}
   .grid2 th:nth-child(4),.grid2 td:nth-child(4){display:none}
   td.nm{max-width:125px}
+  #iss th:nth-child(3),#iss td:nth-child(3),#iss th:nth-child(6),#iss td:nth-child(6),#iss th:nth-child(7),#iss td:nth-child(7){display:none}
   .tag{display:block;width:max-content;margin-top:1px}
   .scroll{max-height:70vh}
 }
@@ -87,10 +92,19 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
     <div class="card"><h2>Top price decliners</h2><div id="loss"></div></div>
   </section>
 
+  <section class="card">
+    <div class="ctrl" style="margin-bottom:10px">
+      <h2 style="margin:0">Exposure by issuer</h2>
+      <input id="qi" placeholder="Search issuer…" size="24">
+      <span class="sub" id="issK"></span>
+    </div>
+    <div class="scroll"><table id="iss"></table></div>
+  </section>
+
   <section class="card" id="detail">
     <h2 id="dTitle"></h2>
     <div class="sub" id="dSub"></div>
-    <div class="legend"><span><i style="background:var(--acc)"></i>Price (left axis)</span><span><i style="background:var(--mut)"></i>Par held (right axis)</span></div>
+    <div class="legend" id="dLeg"></div>
     <div id="dChart"></div>
   </section>
 
@@ -126,6 +140,18 @@ D.lines.forEach(x => {
   }
   x.h = h;
 });
+
+// issuers: g.h[i] = [weight, mv, number of lines]
+const ISS = D.issuers.map((name,id) => ({id, name, lines:[], h:new Array(n).fill(null)}));
+D.lines.forEach(x => { if (x.iss!=null) ISS[x.iss].lines.push(x); });
+ISS.forEach(g => {
+  for (let i=0;i<n;i++){
+    let w=0, mv=0, k=0;
+    for (const x of g.lines) if (x.h[i]){ w+=x.h[i][W]||0; mv+=x.h[i][MV]||0; k++; }
+    if (k) g.h[i] = [w, mv, k];
+  }
+});
+const openIss = new Set();
 
 function fill(sel, def){
   sel.innerHTML = D.dates.map((d,i)=>`<option value="${i}">${fmtD(d)}</option>`).reverse().join('');
@@ -170,6 +196,35 @@ function render(){
   $('#gain').innerHTML = lst(mv.filter(o=>o.p>0).sort((a,b)=>b.p-a.p), mc, ['Name','Price','Δ price','Weight']);
   $('#loss').innerHTML = lst(mv.filter(o=>o.p<0).sort((a,b)=>a.p-b.p), mc, ['Name','Price','Δ price','Weight']);
   renderAll();
+  renderIss();
+}
+
+let isKey = 'w', isDir = -1;
+function renderIss(){
+  const c = +$('#dCur').value, r = +$('#dRef').value;
+  const q = $('#qi').value.trim().toLowerCase();
+  const cur = ISS.filter(g => g.h[c]);
+  const top = cur.map(g=>g.h[c][0]).sort((a,b)=>b-a);
+  const sum = k => top.slice(0,k).reduce((a,b)=>a+b,0);
+  $('#issK').innerHTML = `${cur.length} issuers · top 10: ${fmtN(sum(10),1)}% · top 25: ${fmtN(sum(25),1)}% · largest: ${fmtN(top[0]||0,2)}%`;
+  const exitedIss = ISS.filter(g => !g.h[c] && g.h[r]);
+  let rows = cur.concat(exitedIss).filter(g => !q || g.name.toLowerCase().includes(q)).map(g => {
+    const hc=g.h[c], hr=g.h[r];
+    const big = g.lines.filter(x=>x.h[c]||x.h[r]).sort((a,b)=>((b.h[c]||b.h[r])[W]||0)-((a.h[c]||a.h[r])[W]||0))[0];
+    return {g, name:g.name, sector:big?big.sector:'', k:hc?hc[2]:0, w:hc?hc[0]:0, mv:hc?hc[1]:0,
+      dW: (hc?hc[0]:0)-(hr?hr[0]:0), dMv: hr ? pct(hc?hc[1]:0, hr[1]) : null, isNew: hc && !hr, gone: !hc};
+  });
+  rows.sort((a,b)=>{const u=a[isKey], v=b[isKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*isDir;});
+  const cols = [['name','Issuer','l'],['sector','Sector','l'],['k','Lines'],['w','Weight %'],['dW','Δ weight'],['mv','Market value'],['dMv','Δ MV'],['spark','Weight, 1Y']];
+  const sub = (x) => { const h=x.h[c]||x.h[r]; return `<tr class="sub" data-k="${esc(x.key)}"><td class="nm" title="${esc(x.name)} · ${esc(x.isin)}">${esc(x.name)} <span class="tag">${esc(x.coupon??'')}% ${esc((x.maturity||'').slice(0,4))}</span>${x.h[c]?'':' <span class="tag">exited</span>'}${x.h[r]?'':' <span class="tag">new</span>'}</td><td class="l mut">${x.ac==='Fixed Income'?'price '+fmtN(h[P]):esc(x.ac)}</td><td></td><td>${x.h[c]?fmtN(x.h[c][W]):'–'}</td><td>${sgn((x.h[c]?x.h[c][W]:0)-(x.h[r]?x.h[r][W]:0),2,' pp')}</td><td>${fmtM(x.h[c]?x.h[c][MV]:null)}</td><td>${x.h[c]&&x.h[r]?sgn(pct(x.h[c][MV],x.h[r][MV])):'<span class="mut">–</span>'}</td><td>${spark(x,c,P)}</td></tr>`; };
+  $('#iss').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-is="${k}">${l}${isKey===k?(isDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
+    rows.map(o => {
+      const open = openIss.has(o.g.id);
+      const head = `<tr data-i="${o.g.id}"><td class="nm" title="${esc(o.name)}"><span class="tw">${open?'▾':'▸'}</span>${esc(o.name)}${o.isNew?' <span class="tag">new</span>':''}${o.gone?' <span class="tag">exited</span>':''}</td><td class="l mut">${esc(o.sector)}</td><td>${o.k||'–'}</td><td>${fmtN(o.w)}</td><td>${Math.abs(o.dW)>=0.005?sgn(o.dW,2,' pp'):'<span class="mut">–</span>'}</td><td>${fmtM(o.mv)}</td><td>${sgn(o.dMv)}</td><td>${spark(o.g,c,0)}</td></tr>`;
+      if (!open) return head;
+      const ls = o.g.lines.filter(x=>x.h[c]||x.h[r]).sort((a,b)=>((b.h[c]||[])[W]||0)-((a.h[c]||[])[W]||0));
+      return head + ls.map(sub).join('');
+    }).join('') + '</tbody>';
 }
 
 let sortKey = 'w', sortDir = -1;
@@ -186,12 +241,12 @@ function renderAll(){
   rows.sort((a,b)=>{const u=a[sortKey], v=b[sortKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*sortDir;});
   const cols = [['name','Name','l'],['sector','Sector','l'],['cpn','Cpn %'],['mat','Maturity'],['px','Price'],['dRef','Δ vs comp.'],['d1w','Δ 1W'],['d1m','Δ 1M'],['d3m','Δ 3M'],['par','Par'],['dPar','Δ par'],['w','Weight %'],['spark','Price, 1Y']];
   $('#all').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-s="${k}">${l}${sortKey===k?(sortDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
-    rows.map(o=>`<tr data-k="${esc(o.x.key)}"><td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} <span class="tag">${esc(o.cpn??'')}% ${esc((o.mat||'').slice(0,4))}</span></td><td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.cpn,2)}</td><td>${o.mat?esc(o.mat):'–'}</td><td>${fmtN(o.px)}</td><td>${sgn(o.dRef)}</td><td>${sgn(o.d1w)}</td><td>${sgn(o.d1m)}</td><td>${sgn(o.d3m)}</td><td>${fmtM(o.par)}</td><td>${o.dPar&&Math.abs(o.dPar)>0.01?sgn(o.dPar,1):'<span class="mut">–</span>'}</td><td>${fmtN(o.w)}</td><td>${spark(o.x,c)}</td></tr>`).join('') + '</tbody>';
+    rows.map(o=>`<tr data-k="${esc(o.x.key)}"><td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} <span class="tag">${esc(o.cpn??'')}% ${esc((o.mat||'').slice(0,4))}</span></td><td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.cpn,2)}</td><td>${o.mat?esc(o.mat):'–'}</td><td>${fmtN(o.px)}</td><td>${sgn(o.dRef)}</td><td>${sgn(o.d1w)}</td><td>${sgn(o.d1m)}</td><td>${sgn(o.d3m)}</td><td>${fmtM(o.par)}</td><td>${o.dPar&&Math.abs(o.dPar)>0.01?sgn(o.dPar,1):'<span class="mut">–</span>'}</td><td>${fmtN(o.w)}</td><td>${spark(o.x,c,P)}</td></tr>`).join('') + '</tbody>';
 }
 
-function spark(x, c){
+function spark(x, c, f=P){
   const t0 = T[c] - 365*864e5;
-  const pts = []; for (let i=0;i<=c;i++) if (T[i]>=t0 && x.h[i] && x.h[i][P]!=null) pts.push([T[i], x.h[i][P]]);
+  const pts = []; for (let i=0;i<=c;i++) if (T[i]>=t0 && x.h[i] && x.h[i][f]!=null) pts.push([T[i], x.h[i][f]]);
   if (pts.length<2) return '';
   const ys = pts.map(p=>p[1]), lo=Math.min(...ys), hi=Math.max(...ys), W=90, H=20;
   const sx = t => (t-t0)/(T[c]-t0)*W, sy = y => hi===lo ? H/2 : H-2-(y-lo)/(hi-lo)*(H-4);
@@ -201,20 +256,34 @@ function spark(x, c){
 
 function detail(key){
   const x = D.lines.find(l=>l.key===key); if(!x) return;
+  plot(x.name, `${x.isin} · ${x.sector} · ${x.loc} · coupon ${x.coupon??'–'}% · maturity ${x.maturity??'–'} · YTW ${x.ytw??'–'}%`,
+       x.h.map(h=>h?[h[P],h[PAR]]:null), ['Price (left axis)','Par held (right axis)'], [v=>fmtN(v,1), fmtM]);
+}
+
+function detailIss(id){
+  const g = ISS[id];
+  const c = +$('#dCur').value, hc = g.h[c];
+  plot(g.name, `Issuer · ${hc?hc[2]+' line(s), '+fmtN(hc[0])+'% of the fund, '+fmtM(hc[1])+' USD':'not held on '+fmtD(D.dates[c])} · held on ${g.h.filter(Boolean).length} of the dates shown`,
+       g.h.map(h=>h?[h[0],h[1]]:null), ['Weight % (left axis)','Market value (right axis)'], [v=>fmtN(v,2), fmtM]);
+}
+
+// pts[i] = [a, b] or null; a = solid line on the left axis, b = dashed line on the right axis
+function plot(title, subtitle, series, labels, fmts){
   $('#detail').style.display='block';
-  $('#dTitle').textContent = x.name;
-  $('#dSub').textContent = `${x.isin} · ${x.sector} · ${x.loc} · coupon ${x.coupon??'–'}% · maturity ${x.maturity??'–'} · YTW ${x.ytw??'–'}%`;
+  $('#dTitle').textContent = title;
+  $('#dSub').textContent = subtitle;
+  $('#dLeg').innerHTML = `<span><i style="background:var(--acc)"></i>${labels[0]}</span><span><i style="background:var(--mut)"></i>${labels[1]}</span>`;
   const W=Math.max(320,$('#dChart').clientWidth||900),H=W<600?220:260,m={l:44,r:54,t:10,b:28};
-  const pts = x.h.map((h,i)=>h?{i,p:h[P],par:h[PAR]}:null).filter(Boolean);
+  const pts = series.map((h,i)=>h?{i,p:h[0],par:h[1]}:null).filter(Boolean);
   const pr = pts.map(p=>p.p).filter(v=>v!=null), pa = pts.map(p=>p.par).filter(v=>v!=null);
-  const rng = a => {let lo=Math.min(...a),hi=Math.max(...a); if(hi===lo){lo-=1;hi+=1;} const pad=(hi-lo)*.08; return [lo-pad,hi+pad];};
+  const rng = a => {if(!a.length) return [0,1]; let lo=Math.min(...a),hi=Math.max(...a); if(hi===lo){lo-=1;hi+=1;} const pad=(hi-lo)*.08; return [lo>=0?Math.max(0,lo-pad):lo-pad,hi+pad];};
   const [pl,ph]=rng(pr), [ql,qh]=rng(pa);
   const t0 = T[pts[0].i], t1 = Math.max(T[pts[pts.length-1].i], t0+864e5);
   const sx = i => m.l + (T[i]-t0)/(t1-t0)*(W-m.l-m.r);
   const sy = (v,lo,hi) => m.t + (1-(v-lo)/(hi-lo))*(H-m.t-m.b);
   const line = (f,lo,hi) => pts.filter(p=>p[f]!=null).map(p=>`${sx(p.i).toFixed(1)},${sy(p[f],lo,hi).toFixed(1)}`).join(' ');
   let ax='';
-  for(let k=0;k<=4;k++){const v=pl+(ph-pl)*k/4, y=sy(v,pl,ph); ax+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${m.l-6}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)">${fmtN(v,1)}</text><text x="${W-m.r+6}" y="${y+4}" font-size="11" fill="var(--mut)">${fmtM(ql+(qh-ql)*k/4)}</text>`;}
+  for(let k=0;k<=4;k++){const v=pl+(ph-pl)*k/4, y=sy(v,pl,ph); ax+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${m.l-6}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)">${fmts[0](v)}</text><text x="${W-m.r+6}" y="${y+4}" font-size="11" fill="var(--mut)">${fmts[1](ql+(qh-ql)*k/4)}</text>`;}
   const nt = Math.max(3, Math.floor(W/110)), long = (t1-t0) > 400*864e5;
   for(let k=0;k<nt;k++){ const t=t0+(t1-t0)*k/(nt-1), xx=m.l+(t-t0)/(t1-t0)*(W-m.l-m.r);
     const lab = new Date(t).toLocaleDateString('en-US', long ? {month:'short', year:'2-digit', timeZone:'UTC'} : {month:'short', day:'numeric', timeZone:'UTC'});
@@ -224,12 +293,17 @@ function detail(key){
 }
 
 document.addEventListener('click', e=>{
+  const ti = e.target.closest('th[data-is]');
+  if (ti){ const k=ti.dataset.is; if(k==='spark') return; isDir = isKey===k ? -isDir : (['name','sector'].includes(k)?1:-1); isKey=k; renderIss(); return; }
+  const ir = e.target.closest('tr[data-i]');
+  if (ir){ const id=+ir.dataset.i; openIss.has(id)?openIss.delete(id):openIss.add(id); renderIss(); if (openIss.has(id)) detailIss(id); return; }
   const th = e.target.closest('th[data-s]');
   if (th){ const k=th.dataset.s; if(k==='spark') return; sortDir = sortKey===k ? -sortDir : (['name','sector','mat'].includes(k)?1:-1); sortKey=k; renderAll(); return; }
   const tr = e.target.closest('tr[data-k]'); if (tr) detail(tr.dataset.k);
 });
 $('#dCur').onchange = $('#dRef').onchange = render;
 $('#q').oninput = $('#onlyFI').onchange = renderAll;
+$('#qi').oninput = renderIss;
 render();
 </script>
 </body>

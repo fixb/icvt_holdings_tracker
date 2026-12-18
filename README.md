@@ -10,6 +10,8 @@ The report shows daily data for the last 12 months and month-end data before tha
 
 Price = market value / par × 100 (implied price, % of par).
 
+Exposure by issuer: lines are grouped by issuer using the 6-character CUSIP prefix (issuer code) and the name without "144A", so 144A/registered lines and renamed issuers (e.g. MicroStrategy → Strategy) are added up.
+
 Known gap: BlackRock has no holdings files from Jan 2 to Jul 4, 2017.
 
 Data: © BlackRock / iShares.
