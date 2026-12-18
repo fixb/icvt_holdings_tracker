@@ -5,6 +5,7 @@ Usage:
   python3 icvt.py fetch                # download the latest holdings file
   python3 icvt.py fetch --date 20261210
   python3 icvt.py backfill --days 90   # fill in history (business days)
+  python3 icvt.py backfill --since 2015-06-01   # full history since inception
   python3 icvt.py report               # generate index.html
   python3 icvt.py daily                # fetch + report (for the morning job)
   python3 icvt.py rebuild              # rebuild icvt.db from raw/
@@ -15,6 +16,7 @@ and Market Value / quantity for equity lines (preferreds, warrants).
 """
 import argparse
 import csv
+import gzip
 import datetime as dt
 import io
 import json
@@ -148,7 +150,9 @@ def store(con, text):
         raise RuntimeError("'Fund Holdings as of' date not found")
     exists = con.execute("SELECT 1 FROM snapshots WHERE as_of=?", (as_of,)).fetchone()
     RAW.mkdir(exist_ok=True)
-    (RAW / f"ICVT_{as_of}.csv").write_text(text, encoding="utf-8")
+    with gzip.open(RAW / f"ICVT_{as_of}.csv.gz", "wt", encoding="utf-8") as fh:
+        fh.write(text)
+    (RAW / f"ICVT_{as_of}.csv").unlink(missing_ok=True)  # old uncompressed copy
     con.execute("DELETE FROM holdings WHERE as_of=?", (as_of,))
     cols = ["key", "name", "sector", "asset_class", "market_value", "weight", "par", "price",
             "cusip", "isin", "location", "currency", "coupon", "maturity", "ytm", "ytw", "duration"]
@@ -173,7 +177,9 @@ def cmd_backfill(args):
     con = connect()
     have = {r[0] for r in con.execute("SELECT as_of FROM snapshots")}
     day = dt.date.today()
-    for _ in range(args.days):
+    start = (dt.date.fromisoformat(args.since) if args.since
+             else day - dt.timedelta(days=args.days))
+    while day > start:
         day -= dt.timedelta(days=1)
         if day.weekday() >= 5 or day.isoformat() in have:
             continue
@@ -189,26 +195,46 @@ def cmd_backfill(args):
 
 # ---------------------------------------------------------------- report
 
+def report_dates(all_dates, daily_days=365):
+    """Daily dates for the last year, plus the last date of each earlier month."""
+    if not all_dates:
+        return []
+    cutoff = (dt.date.fromisoformat(all_dates[-1]) - dt.timedelta(days=daily_days)).isoformat()
+    month_end = {}
+    for d in all_dates:
+        month_end[d[:7]] = d  # sorted, so the last one wins
+    keep = set(d for d in all_dates if d >= cutoff) | set(month_end.values())
+    return [d for d in all_dates if d in keep]
+
+
 def build_data(con):
-    dates = [r[0] for r in con.execute("SELECT as_of FROM snapshots ORDER BY as_of")]
+    all_dates = [r[0] for r in con.execute("SELECT as_of FROM snapshots ORDER BY as_of")]
+    dates = report_dates(all_dates)
+    idx = {d: i for i, d in enumerate(dates)}
     snaps = {r[0]: dict(shares=r[1], n=r[2], mv=r[3])
              for r in con.execute("SELECT as_of, shares_outstanding, n_lines, total_mv FROM snapshots")}
-    series = {}
-    info = {}
-    for (as_of, key, name, sector, ac, mv, w, par, price, isin, coupon, mat, ytw, loc) in con.execute(
-            "SELECT as_of,key,name,sector,asset_class,market_value,weight,par,price,isin,coupon,"
-            "maturity,ytw,location FROM holdings ORDER BY as_of"):
-        series.setdefault(key, {})[as_of] = [price, par, w, mv]
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS rd(as_of TEXT PRIMARY KEY)")
+    con.execute("DELETE FROM rd")
+    con.executemany("INSERT INTO rd VALUES (?)", [(d,) for d in dates])
+    series, info = {}, {}
+    for (as_of, key, name, sector, ac, w, par, price, isin, coupon, mat, ytw, loc) in con.execute(
+            "SELECT h.as_of,key,name,sector,asset_class,weight,par,price,isin,coupon,"
+            "maturity,ytw,location FROM holdings h JOIN rd USING(as_of) ORDER BY h.as_of"):
+        series.setdefault(key, {})[idx[as_of]] = (price, par, w)
         info[key] = dict(name=name, sector=sector, ac=ac, isin=isin, coupon=coupon,
                          maturity=mat, ytw=ytw, loc=loc)
-    idx = {d: i for i, d in enumerate(dates)}
+    r2 = lambda x, k: None if x is None else round(x, k)
     out = []
     for key, s in series.items():
-        arr = [None] * len(dates)
-        for d, v in s.items():
-            arr[idx[d]] = [None if x is None else round(x, 4) for x in v]
-        out.append(dict(key=key, **info[key], h=arr))
+        lo, hi = min(s), max(s)
+        rng = range(lo, hi + 1)
+        out.append(dict(key=key, **info[key], s=lo,
+                        p=[r2(s[i][0], 3) if i in s else None for i in rng],
+                        q=[None if i not in s or s[i][1] is None else int(round(s[i][1])) for i in rng],
+                        w=[r2(s[i][2], 3) if i in s else None for i in rng]))
     return dict(dates=dates, snaps=[snaps[d] for d in dates], lines=out,
+                first=all_dates[0], ndays=len(all_dates),
+                daily_from=next((d for d in dates if d >= (dt.date.fromisoformat(dates[-1]) - dt.timedelta(days=365)).isoformat()), dates[0]),
                 generated=dt.datetime.now().isoformat(timespec="minutes"))
 
 
@@ -225,8 +251,13 @@ def cmd_report(args):
 
 def cmd_rebuild(args):
     con = connect()
-    for f in sorted(RAW.glob("ICVT_*.csv")):
-        as_of, n, _ = store(con, f.read_text(encoding="utf-8"))
+    for f in sorted(RAW.glob("ICVT_*.csv*")):
+        if f.suffix == ".gz":
+            with gzip.open(f, "rt", encoding="utf-8") as fh:
+                text = fh.read()
+        else:
+            text = f.read_text(encoding="utf-8")
+        as_of, n, _ = store(con, text)
         print(f"{as_of}: {n} lines")
 
 
@@ -243,7 +274,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True)
     f = sp.add_parser("fetch"); f.add_argument("--date", help="YYYYMMDD"); f.set_defaults(fn=cmd_fetch)
-    b = sp.add_parser("backfill"); b.add_argument("--days", type=int, default=90); b.set_defaults(fn=cmd_backfill)
+    b = sp.add_parser("backfill"); b.add_argument("--days", type=int, default=90)
+    b.add_argument("--since", help="YYYY-MM-DD, e.g. 2015-06-01 for the full history"); b.set_defaults(fn=cmd_backfill)
     sp.add_parser("report").set_defaults(fn=cmd_report)
     sp.add_parser("daily").set_defaults(fn=cmd_daily)
     sp.add_parser("rebuild", help="rebuild icvt.db from raw/").set_defaults(fn=cmd_rebuild)
