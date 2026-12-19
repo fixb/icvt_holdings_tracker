@@ -10,7 +10,7 @@ Daily holdings of two convertible bond ETFs:
 - `raw/`: the raw files, one per business day: `ICVT_<date>.csv.gz` since the fund's inception (Jun 2, 2015), `GCVU_<date>.xlsx` since Dec 17, 2026. A database can be rebuilt from them with `python3 icvt.py rebuild [--fund GCVU]`.
 - `run_daily.sh`: run every weekday at 7:15 by launchd, with a 13:00 catch-up run; fills any missed ICVT days of the last 10, fetches both funds, commits the raw files and publishes the reports to the `gh-pages` branch.
 
-GCVU: State Street only publishes the latest file (no dated URL), so a day the job misses is lost for good. The file has no sector column: the report shows countries instead. Prices are State Street's (% of par, in the bond's currency); market values are in USD.
+GCVU: State Street only publishes the latest file (no dated URL), so a day nobody fetches is lost for good. Backup: a Claude Code cloud scheduled task (Mon–Sat 17:37 London) runs `python3 icvt.py fetchraw --fund GCVU` on a fresh clone and pushes any new `raw/GCVU_<date>.xlsx` to `main`; `run_daily.sh` pulls first and loads those files into the database with `python3 icvt.py sync`. The file has no sector column: the report shows countries instead. Prices are State Street's (% of par, in the bond's currency); market values are in USD.
 
 The report shows daily data for the last 12 months and month-end data before that; the full daily history is in the database.
 

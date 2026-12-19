@@ -11,6 +11,8 @@ Usage (--fund defaults to ICVT):
   python3 icvt.py daily                # fetch + report, all funds, + comparison (for the morning job)
   python3 icvt.py compare              # generate compare.html (ICVT vs GCVU)
   python3 icvt.py rebuild [--fund GCVU] # rebuild the fund's database from raw/
+  python3 icvt.py fetchraw --fund GCVU  # latest file into raw/ only (cloud backup job)
+  python3 icvt.py sync                  # load raw/ files missing from the databases
 
 ICVT price: the iShares file has no price column. We compute an implied price
 = Market Value / Par Value x 100 (% of par) for bonds,
@@ -267,6 +269,20 @@ def connect(fund):
     return con
 
 
+def save_raw(fund, data, as_of, rows):
+    """Write raw/<fund>_<as_of>; True if the file is new or its content changed."""
+    F = FUNDS[fund]
+    RAW.mkdir(exist_ok=True)
+    path = RAW / F["raw"].format(d=as_of)
+    # keep the existing raw file if its content is the same (no churn in git)
+    changed = not path.exists() or F["parse"](F["unpack"](path.read_bytes()))[2] != rows
+    if changed:
+        path.write_bytes(F["pack"](data))
+    if fund == "ICVT":
+        (RAW / f"ICVT_{as_of}.csv").unlink(missing_ok=True)  # old uncompressed copy
+    return changed
+
+
 def store(con, fund, data):
     """data: the file as downloaded (bytes)."""
     F = FUNDS[fund]
@@ -274,13 +290,7 @@ def store(con, fund, data):
     if not as_of:
         raise RuntimeError("holdings date not found in the file")
     exists = con.execute("SELECT 1 FROM snapshots WHERE as_of=?", (as_of,)).fetchone()
-    RAW.mkdir(exist_ok=True)
-    path = RAW / F["raw"].format(d=as_of)
-    # keep the existing raw file if its content is the same (no churn in git)
-    if not path.exists() or F["parse"](F["unpack"](path.read_bytes()))[2] != rows:
-        path.write_bytes(F["pack"](data))
-    if fund == "ICVT":
-        (RAW / f"ICVT_{as_of}.csv").unlink(missing_ok=True)  # old uncompressed copy
+    save_raw(fund, data, as_of, rows)
     con.execute("DELETE FROM holdings WHERE as_of=?", (as_of,))
     cols = ["key", "name", "sector", "asset_class", "market_value", "weight", "par", "price",
             "cusip", "isin", "location", "currency", "coupon", "maturity", "ytm", "ytw", "duration"]
@@ -505,6 +515,28 @@ def cmd_compare(args):
     print(f"Comparison: {out} ({len(data['dates'])} dates, {len(data['issuers'])} issuers)")
 
 
+def cmd_fetchraw(args):
+    """Download the latest file into raw/ only (no database): used by the cloud backup job."""
+    F = FUNDS[args.fund]
+    data = download(F["latest"])
+    as_of, _, rows = F["parse"](data)
+    if not as_of:
+        raise RuntimeError("holdings date not found in the file")
+    changed = save_raw(args.fund, data, as_of, rows)
+    print(f"{args.fund} {as_of}: {len(rows)} lines {'(saved)' if changed else '(already in raw/)'}")
+
+
+def cmd_sync(args):
+    """Load into each database the raw files it doesn't have yet (e.g. pushed by the cloud job)."""
+    for fund, F in FUNDS.items():
+        con = connect(fund)
+        have = {r[0] for r in con.execute("SELECT as_of FROM snapshots")}
+        for f in sorted(RAW.glob(F["raw"].format(d="*"))):
+            if f.name[len(fund) + 1:len(fund) + 11] not in have:
+                as_of, n, _ = store(con, fund, F["unpack"](f.read_bytes()))
+                print(f"{fund} {as_of}: {n} lines (from raw/)")
+
+
 def cmd_rebuild(args):
     F = FUNDS[args.fund]
     con = connect(args.fund)
@@ -547,6 +579,8 @@ def main():
     sp.add_parser("report", parents=[fp]).set_defaults(fn=cmd_report)
     sp.add_parser("daily", help="fetch + report, all funds, + comparison").set_defaults(fn=cmd_daily)
     sp.add_parser("compare", help="generate compare.html (ICVT vs GCVU)").set_defaults(fn=cmd_compare)
+    sp.add_parser("fetchraw", parents=[fp], help="download the latest file into raw/ only").set_defaults(fn=cmd_fetchraw)
+    sp.add_parser("sync", help="load raw/ files missing from the databases").set_defaults(fn=cmd_sync)
     sp.add_parser("rebuild", parents=[fp], help="rebuild the fund's database from raw/").set_defaults(fn=cmd_rebuild)
     a = p.parse_args()
     a.fn(a)
