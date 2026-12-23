@@ -18,6 +18,8 @@ Month-end performance of convertible bond funds against their reference index, E
 - `raw/`: the raw files, one per business day: `ICVT_<date>.csv.gz` since the fund's inception (Jun 2, 2015), the other ETFs since December 2026. A database can be rebuilt from them with `python3 icvt.py rebuild [--fund GCVU]`.
 - `run_daily.sh`: run every weekday at 7:15 by launchd, with a 13:00 catch-up run; fills any missed ICVT days of the last 10, fetches all ETFs and (morning run) the funds' month-end figures, commits the raw files and publishes the reports to the `gh-pages` branch.
 
+Fund assets: `funds.py fetch` also updates `raw/funds_aum.csv`, one row per fund and month (its last known point). Net flows are the daily change in shares outstanding × NAV for ICVT, CWB, the SPDR global ETF and Ecofi; for the other funds the page estimates them as the change in assets not explained by the month's return. `python3 funds.py backfill` loads the past letters of CM-AM, Amundi and DNCA.
+
 In `funds.html`, 1-month to 1-year returns are cumulative, 3- and 5-year returns annualised. ICVT's are compounded from iShares' monthly NAV returns.
 
 `NYSE_CLOSED` in `icvt.py` (used to date the ACVT file) lists the holidays until 2027: extend it every year.

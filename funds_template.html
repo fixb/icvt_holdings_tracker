@@ -47,6 +47,11 @@ tr.grp td{background:var(--hl);font-weight:600;font-size:12px;color:var(--mut)}
 #perf tr.grp td:first-child{background:var(--hl)}
 tbody tr:hover{cursor:default}
 td.nm{max-width:330px} td.wrap{white-space:normal;min-width:260px}
+#aum td.nm{max-width:none} #aum tbody tr{cursor:pointer} #aum tbody tr.on td{background:var(--hl)}
+#aum button{font:inherit;color:var(--acc);background:none;border:0;padding:0;cursor:pointer;text-align:left}
+#chart{position:relative;margin-top:6px} #chart svg{display:block;width:100%;height:auto;touch-action:pan-y}
+#chart text{fill:var(--mut);font-size:11px;font-variant-numeric:tabular-nums}
+#tip{position:absolute;top:0;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12px;white-space:nowrap;display:none}
 @media (max-width:900px){header{padding:16px 16px 6px} main{padding:6px 16px 30px;gap:14px}}
 @media (max-width:600px){body{font-size:13px} header{padding:12px 12px 4px} main{padding:4px 10px 24px;gap:10px} .card{padding:12px} th,td{padding:5px 4px} td.nm{max-width:150px} select{font-size:16px}}
 </style>
@@ -54,7 +59,7 @@ td.nm{max-width:330px} td.wrap{white-space:normal;min-width:260px}
 <body>
 <header>
   <nav class="funds"><a href="index.html">ICVT</a><a href="gcvu.html">GCVU</a><a href="cwb.html">CWB</a><a href="fcvt.html">FCVT</a><a href="acvt.html">ACVT</a><a href="cvrt.html">CVRT</a><a href="compare.html">Compare</a><a href="funds.html" class="on">Funds (monthly)</a></nav>
-  <h1>Convertible bond funds – month-end performance</h1>
+  <h1>Convertible bond funds – month-end performance and assets</h1>
   <p class="about">Returns net of fees, as printed in each manager's letter or fund page, next to the benchmark named in the same document. 1M to 1Y are cumulative; 3Y and 5Y are annualised.</p>
   <div class="sub" id="meta"></div>
 </header>
@@ -74,6 +79,14 @@ td.nm{max-width:330px} td.wrap{white-space:normal;min-width:260px}
     <h2>Portfolio characteristics (fund / benchmark)</h2>
     <div class="scroll"><table id="car"></table></div>
     <p class="sub">Only what each document prints. Definitions vary between managers (delta or equity sensitivity, modified or effective duration, yield to maturity or to worst).</p>
+  </section>
+  <section class="card">
+    <h2>Fund assets and net flows, millions</h2>
+    <div class="ctrl" style="margin:0 0 4px"><h2 id="ctitle" style="margin:0"></h2><label>Period: <select id="span"><option value="12">1 year</option><option value="36" selected>3 years</option><option value="60">5 years</option><option value="999">All</option></select></label></div>
+    <div id="chart"></div>
+    <p class="sub">Click a fund in the table to display it.</p>
+    <div class="scroll" style="max-height:none"><table id="aum"></table></div>
+    <p class="sub">At the month-end selected above. Net flows: daily change in the number of shares × NAV when it is published; “≈” = estimated as the change in assets not explained by the month's return. “Latest” is the last known figure, which can be older or more recent than the selected month-end.</p>
   </section>
   <section class="card"><h2>Largest positions</h2><div id="top"></div></section>
   <section class="card"><h2>Followed, no month-end figures yet</h2><div class="scroll"><table id="pend"></table></div></section>
@@ -114,10 +127,69 @@ function render(){
   const tops = rows.filter(r=>r.top.length);
   $('#top').innerHTML = tops.length ? tops.map(r=>`<p><b>${esc(r.fund)}</b><br>${r.top.map(([n,w])=>`${esc(n)} <b>${fmt(w)}%</b>`).join(' · ')}</p>`).join('') : '<div class="empty">None extracted for this selection</div>';
 }
+// ---- assets and flows
+const prevM = (m,n) => { const k = +m.slice(0,4)*12 + +m.slice(5,7)-1-n; return `${Math.floor(k/12)}-${String(k%12+1).padStart(2,'0')}`; };
+const fxAt = m => { const k = Object.keys(D.fx).filter(x=>x<=m).sort().pop(); return D.fx[k]; };
+const usd = (v,c,m) => v==null ? null : c==='USD' ? v : v*fxAt(m);
+let akey='usd', adir=-1, pick=null;
+const money = x => x==null ? '–' : fmt(Math.abs(x)<.05 ? 0 : x, Math.abs(x)<100 ? 1 : 0);
+const flowS = f => f==null ? '<span class="mut">–</span>' : `<span class="${f.v>0?'up':f.v<0?'dn':''}">${f.est?'≈ ':''}${f.v>=.05?'+':''}${money(f.v)}</span>`;
+function assetRow(a){
+  const m = $('#d').value.slice(0,7), at = Object.fromEntries(a.pts.map(p=>[p[0].slice(0,7),p]));
+  const now = at[m], chg = n => { const b = at[prevM(m,n)]; return now && b && b[1] ? (now[1]/b[1]-1)*100 : null; };
+  const flow = n => { let v=0, est=0; for (let i=0;i<n;i++){ const p=at[prevM(m,i)]; if (!p || p[2]==null) return null; v+=p[2]; est|=p[3]; } return {v,est}; };
+  const y = +m.slice(5,7), last = a.pts[a.pts.length-1];
+  return {a, now: now?now[1]:null, usd: now?usd(now[1],a.ccy,m):null, c1:chg(1), cy:chg(y), c12:chg(12), f1:flow(1), fy:flow(y), f12:flow(12), last, spark: a.pts.length};
+}
+function renderAum(){
+  const rows = D.assets.filter(a=>!$('#reg').value || a.region===$('#reg').value).map(assetRow);
+  const v = r => { const x=r[akey]; return x!=null && typeof x==='object' ? usd(x.v,r.a.ccy,$('#d').value.slice(0,7)) : x; };
+  rows.sort((p,q) => { if (akey==='fund') return p.a.fund.localeCompare(q.a.fund)*adir; const a=v(p), b=v(q);
+    return a==null ? (b==null ? usd(q.last[1],q.a.ccy,'9999')-usd(p.last[1],p.a.ccy,'9999') : 1) : b==null ? -1 : (a-b)*adir; });
+  if (!rows.some(r=>r.a.id===pick)) pick = (rows.find(r=>r.spark>12) || rows[0] || {a:{}}).a.id;
+  const th = (k,l,c='') => `<th class="${c}" data-a="${k}">${l}${akey===k?(adir>0?' ▲':' ▼'):''}</th>`;
+  $('#aum').innerHTML = `<thead><tr>${th('fund','Fund','l')}${th('usd','Assets')}<th>In USD</th>${th('c1','1M')}${th('cy','YTD')}${th('c12','1Y')}${th('f1','Flow 1M')}${th('fy','Flow YTD')}${th('f12','Flow 1Y')}<th>Latest</th></tr></thead><tbody>` +
+    rows.map(r => `<tr data-id="${esc(r.a.id)}" class="${r.a.id===pick?'on':''}"><td class="nm" title="${esc(r.a.fund)}"><button>${esc(r.a.fund)}</button>${r.a.label?` <span class="tag">${esc(r.a.label)}</span>`:''}</td><td>${r.now==null?'–':money(r.now)+' '+r.a.ccy}</td><td class="mut">${money(r.usd)}</td>${['c1','cy','c12'].map(k=>`<td>${sgn(r[k],'%')}</td>`).join('')}${['f1','fy','f12'].map(k=>`<td>${flowS(r[k])}</td>`).join('')}<td>${money(r.last[1])} <span class="mut">${fmtD(r.last[0])}</span></td></tr>`).join('') + '</tbody>';
+  chart();
+}
+function chart(){
+  const a = D.assets.find(x=>x.id===pick), box = $('#chart');
+  if (!a) { box.innerHTML=''; $('#ctitle').textContent=''; return; }
+  $('#ctitle').textContent = `${a.fund}${a.label?' ('+a.label+')':''}, ${a.ccy} m`;
+  const lastM = a.pts[a.pts.length-1][0].slice(0,7), from = prevM(lastM, +$('#span').value), pts = a.pts.filter(p=>p[0].slice(0,7)>=from);
+  if (pts.length<2) { box.innerHTML = `<div class="empty">Only one figure so far (${money(pts[0][1])} on ${fmtD(pts[0][0])}): the curve will build up month by month.</div>`; return; }
+  const W = Math.max(320, box.clientWidth), L=52, R=12, flows = pts.filter(p=>p[2]!=null), H1=190, gap=34, H2=flows.length?110:0, H=18+H1+(H2?gap+H2:0)+22;
+  const idx = p => { const m=p[0]; return +m.slice(0,4)*12 + +m.slice(5,7); }, i0=idx(pts[0]), n=idx(pts[pts.length-1])-i0+1, step=(W-L-R)/n, X = p => L+(idx(p)-i0+.5)*step;
+  const ticks = (lo,hi,k) => { const raw=(hi-lo)/k||1, b=10**Math.floor(Math.log10(raw)), s=[1,2,2.5,5,10].find(x=>x*b>=raw)*b, t=[]; for (let v=Math.ceil(lo/s)*s; v<=hi+s*1e-6; v+=s) t.push(Math.abs(v)<s*1e-6?0:v); return t; };
+  const top=18, max=Math.max(...pts.map(p=>p[1]))*1.05, Y=v=>top+H1*(1-v/max);
+  let g = `<text x="0" y="10">Assets</text>` + ticks(0,max,4).map(v=>`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${Y(v)+4}" text-anchor="end">${fmt(v,v%1?1:0)}</text>`).join('');
+  g += `<path d="M${pts.map(p=>X(p).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('L')}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round"/>`;
+  const f0 = top+H1+gap;
+  if (H2) {
+    const hi=Math.max(0,...flows.map(p=>p[2])), lo=Math.min(0,...flows.map(p=>p[2])), F=v=>f0+H2*(hi-v)/((hi-lo)||1), w=Math.max(1,Math.min(24,step-2));
+    g += `<text x="0" y="${f0-12}">Net flows per month${flows.some(p=>p[3])?' (estimated)':''}</text>` + ticks(lo,hi,5).map(v=>`<line x1="${L}" x2="${W-R}" y1="${F(v)}" y2="${F(v)}" stroke="var(--line)"/><text x="${L-8}" y="${F(v)+4}" text-anchor="end">${fmt(v,v%1?1:0)}</text>`).join('');
+    g += flows.map(p=>{ const h=Math.abs(F(p[2])-F(0)), r=Math.min(3,w/2,h), x=X(p)-w/2, s=p[2]>=0?-1:1, y=F(0); return h<.3?'':`<path d="M${x} ${y}v${s*(h-r)}q0 ${s*r} ${r} ${s*r}h${w-2*r}q${r} 0 ${r} ${-s*r}v${-s*(h-r)}z" fill="var(--${p[2]>=0?'up':'dn'})"/>`; }).join('') + `<line x1="${L}" x2="${W-R}" y1="${F(0)}" y2="${F(0)}" stroke="var(--mut)"/>`;
+  }
+  const every = [1,2,3,6,12,24,48].find(e=>n/e*58<=W-L-R) || 48;
+  for (let i=0;i<n;i++){ const k=i0+i-1, y=Math.floor(k/12), m=k%12; if (every>=12 ? m===0 && y%(every/12)===0 : m%every===0) g += `<text x="${L+(i+.5)*step}" y="${H-4}" text-anchor="middle">${m===0||every>=12?y:new Date(2000,m,15).toLocaleDateString('en-US',{month:'short'})}</text>`; }
+  g += `<line id="cx" y1="${top}" y2="${H-20}" stroke="var(--mut)" stroke-dasharray="3 3" visibility="hidden"/><circle id="cd" r="4" fill="var(--acc)" stroke="var(--card)" stroke-width="2" visibility="hidden"/>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly assets and net flows of ${esc(a.fund)}">${g}</svg><div id="tip"></div>`;
+  const svg = box.querySelector('svg'), tip = $('#tip');
+  svg.onpointermove = e => { const b=svg.getBoundingClientRect(), x=(e.clientX-b.left)*W/b.width, p=pts.reduce((q,r)=>Math.abs(X(r)-x)<Math.abs(X(q)-x)?r:q), px=X(p)*b.width/W;
+    $('#cx').setAttribute('x1',X(p)); $('#cx').setAttribute('x2',X(p)); $('#cx').setAttribute('visibility','visible');
+    $('#cd').setAttribute('cx',X(p)); $('#cd').setAttribute('cy',Y(p[1])); $('#cd').setAttribute('visibility','visible');
+    tip.innerHTML = `<b>${fmtD(p[0])}</b><br>Assets ${money(p[1])} ${a.ccy} m${p[2]!=null?`<br>Net flow ${flowS({v:p[2],est:p[3]})}`:''}`; tip.style.display='block';
+    tip.style.left = (px+14+tip.offsetWidth>b.width ? px-14-tip.offsetWidth : px+14)+'px'; };
+  svg.onpointerleave = () => { tip.style.display='none'; ['#cx','#cd'].forEach(s=>$(s).setAttribute('visibility','hidden')); };
+}
+$('#aum').addEventListener('click', e => { const h=e.target.closest('th[data-a]'), r=e.target.closest('tr[data-id]');
+  if (h) { const k=h.dataset.a; adir = akey===k ? -adir : k==='fund' ? 1 : -1; akey=k; renderAum(); } else if (r) { pick=r.dataset.id; renderAum(); } });
+$('#span').onchange = chart; addEventListener('resize', chart);
+['#d','#reg'].forEach(s => $(s).addEventListener('change', renderAum));
 $('#pend').innerHTML = '<thead><tr><th class="l">Fund</th><th class="l">Shares</th><th class="l">Why</th></tr></thead><tbody>' + D.pending.map(p=>`<tr><td class="l">${esc(p.fund)} <span class="tag">${esc(p.region)}</span></td><td class="l wrap mut">${esc(p.shares)}</td><td class="l wrap">${esc(p.why)}</td></tr>`).join('') + '</tbody>';
 document.addEventListener('click', e => { const t=e.target.closest('th[data-k]'); if (!t) return; const k=t.dataset.k; dir = key===k ? -dir : k==='fund' ? 1 : -1; key=k; render(); });
 ['#d','#reg','#ccy','#mode'].forEach(s => $(s).onchange = render);
-render();
+render(); renderAum();
 </script>
 </body>
 </html>

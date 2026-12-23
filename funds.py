@@ -4,6 +4,7 @@
   python3 funds.py fetch            # download the official documents, extract the figures, write funds.html
   python3 funds.py fetch --only ID  # one source
   python3 funds.py load ID FILE     # extract from a document already on disk
+  python3 funds.py backfill         # past letters of the managers whose address contains the date
   python3 funds.py report           # only regenerate funds.html
 
 Extracted figures go to raw/funds_monthly.csv (one row per share and month-end, versioned).
@@ -11,7 +12,7 @@ The documents themselves stay in docs_cache/ (not versioned: they belong to the 
 PDFs are converted to text with Ghostscript (gs).
 
 3-year and 5-year returns are annualised; shorter periods are cumulative. Each fund is compared with
-the benchmark printed in its own document. A document whose ISIN or date can't be found is refused.
+the benchmark printed in its own document. Fund assets and net flows go to raw/funds_aum.csv. A document whose ISIN or date can't be found is refused.
 """
 import argparse
 import csv
@@ -19,10 +20,13 @@ import datetime as dt
 import html
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
+
+import icvt
 
 HERE = Path(__file__).resolve().parent
 CSV = HERE / "raw" / "funds_monthly.csv"
@@ -407,7 +411,7 @@ def us_table(label, bench, order, date, aum=None, start=""):
         return dict(perf(row(t, start, label, len(order)), row(t, start, bench, len(order)), order),
                     date=us_date(one(date, t)) if "/" in one(date, t)
                     else dt.datetime.strptime(one(date, t), "%B %d, %Y").date().isoformat(),
-                    **({"aum_m": opt(aum[0], t) * aum[1], "aum_ccy": "USD"} if aum else {}))
+                    **({"aum_m": float(one(aum[0], t).replace(",", "")) * aum[1], "aum_ccy": "USD"} if aum else {}))
     return parse
 
 
@@ -495,13 +499,13 @@ add("franklin", "Franklin Convertible Securities", "US", "Adv (FCSZX)", "USD", "
 add("putnam", "Putnam Convertible Securities", "US", "Y (PCGYX)", "USD", "base", ICE, "pdf", franklin("Class Y"), "https://www.franklintempleton.com/forms-literature/download/38903-FFYA")
 O = ["r3m", "ytd", "r1y", "r3y", "r5y"]
 add("harbor", "Harbor Ares Systematic Convertible", "US", "Inst (HACSX)", "USD", "base", ICE, "pdf",
-    us_table("Institutional HACSX 411512734", "ICE BofA US Convertible Index", O, r"As of (\d+/\d+/20\d\d)", start="Fund Share Class Ticker"),
+    us_table("Institutional HACSX 411512734", "ICE BofA US Convertible Index", O, r"As of (\d+/\d+/20\d\d)", start="Fund Share Class Ticker", aum=(r"\$([\d.]+)M\s+Net Assets", 1)),
     "https://www.harborcapital.com/static/d9ed493669011ac33dac0235ed9fb757/Ares_Systematic_Convertible_Securities_Fund_Fact_Sheet.pdf")
 add("nylim", "NYLIM MacKay Convertible", "US", "I (MCNVX)", "USD", "base", ICE, "pdf",
-    us_table("Class I (no load)", "ICE BofA U.S. Convertible Index", O, r"(?:as of|As of) (\w+ \d+, 20\d\d|0?9/30/\d+)", start="Average Annual Total Returns"),
+    us_table("Class I (no load)", "ICE BofA U.S. Convertible Index", O, r"(?:as of|As of) (\w+ \d+, 20\d\d|0?9/30/\d+)", start="Average Annual Total Returns", aum=(r"Total Net Assets \(all classes\) \$([\d.]+) B", 1000)),
     "https://www.nylim.com/assets/documents/fact-sheets/nylim-mackay-convertible-fund-fs.pdf")
 add("virtus", "Virtus Convertible", "US", "Inst (ANNPX)", "USD", "base", ICE, "pdf",
-    us_table("Class INST", "Index", O, r"RETURNS \(%\) as of (\d+/\d+/20\d\d)", start="AVERAGE ANNUAL TOTAL RETURNS"),
+    us_table("Class INST", "Index", O, r"RETURNS \(%\) as of (\d+/\d+/20\d\d)", start="AVERAGE ANNUAL TOTAL RETURNS", aum=(r"AUM \(\$ millions\) ([\d,]+\.\d)", 1)),
     "https://www.virtus.com/assets/files/62n/virtus_virtus_convertible_fund_factsheet_1443.pdf")
 add("columbia", "Columbia Convertible Securities", "US", "Inst (NCIAX)", "USD", "base", ICE, "pdf",
     us_table("Institutional Class", "ICE BofA US Convertible Index", ["r3m", "r1y", "r3y", "r5y"], r"returns \(%\) as of (\w+ \d+, 20\d\d)", start="Average annual total returns"),
@@ -534,8 +538,7 @@ def page_text(data):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s)).replace("\ufeff", ""))
 
 
-def extract(id, path):
-    """Rows (one per date) read from a document; refuses one that isn't the expected share."""
+def document_text(id, path):
     S, data = SRC[id], Path(path).read_bytes()
     if S["kind"] == "pdf":
         if not data.startswith(b"%PDF"):
@@ -543,6 +546,12 @@ def extract(id, path):
         t = pdf_text(path)
     else:
         t = data.decode("utf-8", errors="replace") if S["kind"] in ("json", "xls") else page_text(data)
+    return t
+
+
+def extract(id, path):
+    """Rows (one per date) read from a document; refuses one that isn't the expected share."""
+    S, t = SRC[id], document_text(id, path)
     for must in (S["isin"], S.get("check")):
         if must and must not in t:
             raise ValueError(f"{must} not found in the document: wrong share or layout changed")
@@ -607,6 +616,211 @@ def get_document(id):
     return download(url)
 
 
+# ------------------------------------------------------------- fund assets
+
+AUM_CSV = HERE / "raw" / "funds_aum.csv"
+FX_CSV = HERE / "raw" / "eurusd.csv"
+AUM_FIELDS = ["id", "date", "aum_m", "ccy", "flow_m"]
+NAVHIST = "https://www.ssga.com/{}library-content/products/fund-data/etfs/{}/navhist-{}.xlsx"
+SERIES = {  # assets with their own source; every other fund: the assets printed in its letter
+    "icvt": dict(fund="iShares Convertible Bond (ETF)", region="US"),
+    "cwb": dict(fund="SPDR Bloomberg Convertible (ETF)", region="US"),
+    "fcvt": dict(fund="First Trust SSI Convertible (ETF)", region="US"),
+    "acvt": dict(fund="Advent Convertible (ETF)", region="US"),
+    "cvrt": dict(fund="Calamos Convertible Equity Alternative (ETF)", region="US"),
+    "zprc": dict(fund="SPDR FTSE Global Convertible (ETF)", region="Global", label="ZPRC"),
+    "gcvu": dict(fund="SPDR FTSE Global Convertible USD Hedged (ETF)", region="Global", label="GCVU"),
+    "spdr_global": dict(fund="SPDR FTSE Global Convertible (ETF)", region="Global", label="all share classes"),
+    "ecofi": dict(fund="Ecofi Convertibles Europe", region="Europe"),
+    "calamos_cv": dict(fund="Calamos Convertible", region="US"),
+    "calamos_gc": dict(fund="Calamos Global Convertible", region="Global"),
+    "calamos_ucits": dict(fund="Calamos Global Convertible UCITS", region="Global"),
+}
+
+
+def monthly(id, points, ccy):
+    """Daily (date, assets, shares, NAV) -> last point of each month. Net flow = daily change in shares x NAV."""
+    out, prev = {}, None
+    for d, assets, shares, nav in sorted(points):
+        m = d.isoformat()[:7]
+        r = out.setdefault(m, dict(id=id, ccy=ccy, flow=0.0 if prev and shares is not None else None))
+        if r["flow"] is not None and prev and shares is not None:
+            r["flow"] += (shares - prev) * nav
+        r.update(date=d.isoformat(), aum_m=round(assets / 1e6, 2))
+        prev = shares
+    for r in out.values():
+        r["flow_m"] = "" if r["flow"] is None else round(r.pop("flow") / 1e6, 2)
+    return list(out.values())
+
+
+def ssga_assets(region, name, share_id, total_id=None):
+    rows = icvt.xlsx_rows(download(NAVHIST.format("us/en/intermediary/" if region == "us" else "", region, name)))
+    head = next(i for i, r in enumerate(rows) if r.get("A") == "Date")
+    pts, total = [], []
+    for r in rows[head + 1:]:
+        try:
+            d = dt.datetime.strptime(r.get("A", ""), "%d-%b-%Y").date()
+        except ValueError:
+            continue
+        pts.append((d, float(r["D"]), float(r["C"]), float(r["B"])))
+        if total_id and r.get("E", "-") != "-":
+            total.append((d, float(r["E"]), None, None))
+    return monthly(share_id, pts, "USD") + (monthly(total_id, total, "USD") if total_id else [])
+
+
+def ishares_assets():
+    x = one(r'<ss:Worksheet ss:Name="Historical">(.*?)</ss:Worksheet>', download(SRC["icvt"]["url"]).decode("utf-8", errors="replace"))
+    pts = []
+    for r in re.findall(r"<ss:Row.*?</ss:Row>", x, re.S)[1:]:
+        c = [re.sub(r"<[^>]+>", "", v).strip() for v in re.findall(r"<ss:Data[^>]*>(.*?)</ss:Data>", r, re.S)]
+        if len(c) == 4 and "--" not in (c[1], c[3]):
+            nav, shares = float(c[1].replace(",", "")), float(c[3].replace(",", ""))
+            pts.append((dt.datetime.strptime(c[0], "%b %d, %Y").date(), nav * shares, shares, nav))
+    return monthly("icvt", pts, "USD")
+
+
+def ecofi_assets():
+    page = html.unescape(download("https://www.ecofi.fr/fonds/22/ecofi-convertibles-europe").decode("utf-8", errors="replace"))
+    for u in re.findall(r'href="(https://www\.ecofi\.fr/telecharger/\d+\?[^"]+)"', page):  # signed links: one is the NAV file
+        data = download(u)
+        if data.lstrip(b"\xef\xbb\xbf").startswith(b"CODE ISIN,DATE VALORISATION"):
+            pts = []
+            for r in csv.DictReader(data.decode("utf-8-sig").splitlines()):
+                d = dt.datetime.strptime(r["DATE VALORISATION"], "%d/%m/%y").date()
+                if r["CODE ISIN"] == "FR0010191908" and r["ACTIF NET"] and 2015 <= d.year <= dt.date.today().year:
+                    a, nav = float(r["ACTIF NET"]), float(r["VALEUR LIQUIDATIVE"])
+                    pts.append((d, a, a / nav, nav))
+            return monthly("ecofi", pts, "EUR")
+    raise ValueError("NAV file not found on the page")
+
+
+def database_assets(id):
+    """ETFs followed daily by icvt.py: total of the holdings file (flows only when it gives the shares outstanding)."""
+    db = HERE / f"{id}.db"
+    if not db.exists():
+        return []
+    con = sqlite3.connect(db)
+    rows = con.execute("SELECT as_of, total_mv, shares_outstanding FROM snapshots").fetchall()
+    con.close()
+    return monthly(id, [(dt.date.fromisoformat(d), mv, sh, mv / sh if sh else None) for d, mv, sh in rows], "USD")
+
+
+def calamos_assets(id, src, european=False):
+    t = page_text(download(SRC[src]["url"]))
+    v, unit, d = re.search(r"Total Net Assets \$([\d.,]+) (Million|Billion) As of (\d+/\d+/\d+)", t).groups()
+    d = date_dmy(re.sub(r"/(\d\d)$", r"/20\1", d)) if european else us_date(d)
+    return [dict(id=id, date=d, aum_m=float(v.replace(",", "")) * (1000 if unit == "Billion" else 1), ccy="USD", flow_m="")]
+
+
+ASSETS = {
+    "ICVT": ishares_assets,
+    "CWB": lambda: ssga_assets("us", "us-en-cwb", "cwb"),
+    "ZPRC": lambda: ssga_assets("emea", "emea-en-zprc-gy", "zprc", "spdr_global"),
+    "GCVU": lambda: ssga_assets("emea", "emea-en-gcvux-i2", "gcvu"),
+    "FCVT": lambda: database_assets("fcvt"), "ACVT": lambda: database_assets("acvt"), "CVRT": lambda: database_assets("cvrt"),
+    "Ecofi": ecofi_assets,
+    "Calamos Convertible": lambda: calamos_assets("calamos_cv", "calamos_cv"),
+    "Calamos Global Convertible": lambda: calamos_assets("calamos_gc", "calamos_gc"),
+    "Calamos UCITS": lambda: calamos_assets("calamos_ucits", "calamos_ucits_usd", True),
+}
+
+
+def read_csv(path):
+    if not path.exists():
+        return []
+    with open(path, newline="", encoding="utf-8") as fh:
+        return list(csv.DictReader(fh))
+
+
+def fetch_assets():
+    """Update raw/funds_aum.csv (one row per fund and month: its last known point) and the EUR/USD month-end rates."""
+    failed, store = [], {(r["id"], r["date"][:7]): r for r in read_csv(AUM_CSV)}
+    for name, fn in ASSETS.items():
+        try:
+            for r in fn():
+                if not 0 <= float(r["aum_m"]) < 1e5:
+                    raise ValueError(f"unexpected assets {r}")
+                old = store.get((r["id"], r["date"][:7]))
+                if not old or r["date"] >= old["date"]:
+                    store[(r["id"], r["date"][:7])] = r
+        except Exception as e:
+            failed.append(name)
+            print(f"{name}: assets failed: {e}", file=sys.stderr)
+    with open(AUM_CSV, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, AUM_FIELDS, lineterminator="\n", extrasaction="ignore")
+        w.writeheader()
+        w.writerows(store[k] for k in sorted(store))
+    try:
+        data = download("https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?startPeriod=2009-01-01&format=csvdata&detail=dataonly")
+        fx = {}
+        for r in csv.DictReader(data.decode("utf-8").splitlines()):
+            if r["OBS_VALUE"]:
+                fx[r["TIME_PERIOD"][:7]] = r["OBS_VALUE"]
+        with open(FX_CSV, "w", newline="", encoding="utf-8") as fh:
+            csv.writer(fh, lineterminator="\n").writerows([("month", "usd_per_eur")] + sorted(fx.items()))
+    except Exception as e:
+        failed.append("ECB")
+        print(f"EUR/USD failed: {e}", file=sys.stderr)
+    print(f"Fund assets: {len(store)} monthly points")
+    return failed
+
+
+def backfill(store, months):
+    """Past letters of the three managers whose address contains the date."""
+    ends, d = [], dt.date.today().replace(day=1)
+    for _ in range(months):
+        d -= dt.timedelta(days=1)
+        ends.append(d)
+        d = d.replace(day=1)
+    for id in ("cmam", "amundi", "dnca"):
+        for end in ends:
+            b = end
+            while b.weekday() >= 5:
+                b -= dt.timedelta(days=1)
+            u = SRC[id]["url"]
+            u = u.replace("{DDMMYYYY}", b.strftime("%d%m%Y")) if id == "dnca" else f"{u.rstrip('/')}/{end:%Y%m%d}"
+            path = CACHE / f"{id}_{end}.pdf"
+            try:
+                if not path.exists():
+                    path.write_bytes(download(u))
+                rows = extract(id, path)
+                if rows[-1]["date"][:7] != end.isoformat()[:7]:
+                    raise ValueError(f"document dated {rows[-1]['date']}")
+                save(store, id, rows)
+            except Exception as e:
+                path.unlink(missing_ok=True)
+                print(f"{id} {end}: skipped: {e}", file=sys.stderr)
+
+
+def month_before(m, n=1):
+    k = int(m[:4]) * 12 + int(m[5:]) - 1 - n
+    return f"{k // 12}-{k % 12 + 1:02d}"
+
+
+def assets_data(rows):
+    """One series of monthly assets per fund for the page: [date, assets, net flow, 1 if the flow is estimated]."""
+    out = {}
+    for r in read_csv(AUM_CSV):
+        S = SERIES[r["id"]]
+        x = out.setdefault(r["id"], dict(id=r["id"], fund=S["fund"], region=S["region"], label=S.get("label", ""), ccy=r["ccy"], pts={}))
+        x["pts"][r["date"][:7]] = [r["date"], float(r["aum_m"]), float(r["flow_m"]) if r["flow_m"] else None, 0]
+    known = {S["fund"] for S in SERIES.values()}
+    for r in rows:  # assets printed in the letters; a fund's shares all give the same total: keep the first currency met
+        if r["aum_m"] is None or r["fund"] in known:
+            continue
+        x = out.setdefault(r["fund"], dict(id=r["id"], fund=r["fund"], region=r["region"], label="", ccy=r["aum_ccy"], pts={}))
+        if x["ccy"] == r["aum_ccy"]:
+            x["pts"].setdefault(r["date"][:7], [r["date"], r["aum_m"], None, 0])
+    ret = {(r["fund"], r["ccy"], r["date"][:7]): r["r1m"] for r in rows if r["r1m"] is not None}
+    for x in out.values():
+        for m, p in x["pts"].items():  # no share count: flow = change in assets not explained by the month's return
+            prev, r = x["pts"].get(month_before(m)), ret.get((x["fund"], x["ccy"], m))
+            if p[2] is None and prev and r is not None and not x["label"]:
+                p[2], p[3] = round(p[1] - prev[1] * (1 + r / 100), 2), 1
+        x["pts"] = [x["pts"][m] for m in sorted(x["pts"])]
+    return sorted(out.values(), key=lambda x: x["fund"])
+
+
 # ------------------------------------------------------------- store and report
 
 def read_store():
@@ -655,7 +869,7 @@ def report(store):
             same = [x for x in rows if x["bench"] == r["bench"] and x["date"] == r["date"] and x["b_r1y"] is not None]
             if same:
                 r.update({"b_" + p: same[0]["b_" + p] for p in PERIODS})
-    data = dict(rows=rows, pending=PENDING, generated=dt.datetime.now().isoformat(timespec="minutes"))
+    data = dict(rows=rows, pending=PENDING, assets=assets_data(rows), fx={r["month"]: float(r["usd_per_eur"]) for r in read_csv(FX_CSV)}, generated=dt.datetime.now().isoformat(timespec="minutes"))
     tpl = (HERE / "funds_template.html").read_text(encoding="utf-8")
     (HERE / "funds.html").write_text(
         tpl.replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":")).replace("</", "<\\/")), encoding="utf-8")
@@ -671,11 +885,17 @@ def main():
     b.add_argument("id", choices=list(SRC) + sorted({S["doc"] for S in SRC.values() if S.get("doc")}))
     b.add_argument("file")
     sp.add_parser("report")
+    c = sp.add_parser("backfill")
+    c.add_argument("--months", type=int, default=13)
     args = p.parse_args()
     store, failed = read_store(), []
     if args.cmd == "load":
         for id in [i for i, S in SRC.items() if args.id in (i, S.get("doc"))]:  # one letter can cover several shares
             save(store, id, extract(id, args.file))
+        write_store(store)
+    elif args.cmd == "backfill":
+        CACHE.mkdir(exist_ok=True)
+        backfill(store, args.months)
         write_store(store)
     elif args.cmd == "fetch":
         CACHE.mkdir(exist_ok=True)
@@ -693,6 +913,8 @@ def main():
                 failed.append(id)
                 print(f"{id}: failed: {e}", file=sys.stderr)
         write_store(store)
+        if not args.only:
+            failed += fetch_assets()
     report(store)
     if failed:
         print("failed: " + ", ".join(failed), file=sys.stderr)
