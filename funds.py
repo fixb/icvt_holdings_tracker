@@ -267,6 +267,25 @@ def schroder(label):
     return parse
 
 
+def lombard_odier(t):
+    v = {}
+    for label, p in (("YTD", "ytd"), ("1 month", "r1m"), ("3 months", "r3m"), ("1 year", "r1y"), ("3 years", "r3y"), ("5 years", "r5y")):
+        m = re.search(rf"\n *{label} (-?[\d.]+)% (-?[\d.]+)% (?:- -|(-?[\d.]+)% (-?[\d.]+)%)", t)  # cumulative, then annualised
+        v[p], v["b_" + p] = (float(x) for x in (m.group(3, 4) if p in ("r3y", "r5y") else m.group(1, 2)))
+    return dict(v, date=month_end(one(r"Convertibles (\d+ \w+ 20\d\d)", t)), nav=opt(r"\n *NAV (?:EUR|USD) ([\d.]+)", t),
+                delta=opt(r"\n *Delta ([\d.]+)%", t), premium=opt(r"\n *Prime ([\d.]+)%", t),
+                **{"yield": opt(r"Yield to maturity (-?[\d.]+)%", t)})
+
+
+def alken(t):
+    n = r" (-?[\d.]+)%"
+    a = t[t.index("Annualised (p.a.)"):]  # 3Y and 5Y are printed twice: cumulative, then annualised
+    return dict(r1m=f(one(r"\n *MTD" + n, t)), ytd=f(one(r"\n *YTD" + n, t)), r1y=f(one(r"\n *1Y" + n, a)), r3y=opt(r"\n *3Y" + n, a), r5y=opt(r"\n *5Y" + n, a),
+                date=month_end(one(r"Factsheet as at \d+ (\w+ 20\d\d)", t)), nav=opt(r"NAV\s[^$€]*[$€] ?([\d.]+)", t),
+                aum_m=f(one(r"FUND AUM\s+\$([\d.]+)m", t)), aum_ccy="USD", delta=opt(r"\n *Equity Sensi\S+" + n, t),
+                premium=opt("Conversion Premium" + n, t), duration=opt(r"Dura\S+ \(yrs\) ([\d.]+)", t), **{"yield": opt("Yield to Maturity" + n, t)})
+
+
 def calamos_ucits(t):
     v = {}
     for label, p in (("1 Year", "r1y"), ("3 Year", "r3y"), ("5 Year", "r5y"), ("YTD 20\\d\\d", "ytd")):
@@ -445,6 +464,15 @@ add("lazard_heur", "Lazard Convertible Global", "Global", "PC H-EUR", "EUR", "he
 add("lazard_husd", "Lazard Convertible Global", "Global", "PC H-USD", "USD", "hedged", FOCUS + " Hedged USD", "pdf", lazard, LAZ, "FR0013429446")
 add("lfde_eur", "LFDE World Convertibles SRI (ex LBPAM)", "Global", "I", "EUR", "hedged", FOCUS + " Hedged EUR", "pdf", lfde,
     "https://www.lbpam.com/publication/FundDoc/RGG/FR0014004IU7/French", "FR0014004IU7")
+LO = "https://myfunds.lombardodier.com/FirmGateway/api/v1/documents/LL/LL_{}_CH_EN.PDF"
+LO_BENCH = "FTSE Global Focus (LO-linked) Hedged "
+LO_PAGE = "https://am.lombardodier.com/professional/investment-funds/fund/1003/{}.html"
+add("lo_eur", "Lombard Odier Convertible Bond", "Global", "M A", "EUR", "base", LO_BENCH + "EUR", "pdf", lombard_odier, LO.format(10030), "LU0866416075", page=LO_PAGE.format(10030), note="Index as printed by Lombard Odier: over 3 and 5 years it differs from the same index in the Lazard and Schroder documents.")
+add("lo_usd", "Lombard Odier Convertible Bond", "Global", "M A USD", "USD", "hedged", LO_BENCH + "USD", "pdf", lombard_odier, LO.format(13340), "LU0988721758", page=LO_PAGE.format(13340), note="Index as printed by Lombard Odier: over 3 and 5 years it differs from the same index in the Lazard and Schroder documents.")
+ALKEN = "https://www.affm.lu/Factsheets/Factsheet_AFGC_{}_EN.pdf"
+add("alken_seuh", "Alken Global Convertible", "Global", "SEUh", "EUR", "hedged", "none in the document", "pdf", alken, ALKEN.format("SEUH"), "LU1864133423")
+add("alken_eu1h", "Alken Global Convertible", "Global", "EU1h", "EUR", "hedged", "none in the document", "pdf", alken, ALKEN.format("EU1H"), "LU1864133696")
+add("alken_sus", "Alken Global Convertible", "Global", "SUS", "USD", "base", "none in the document", "pdf", alken, ALKEN.format("SUS"), "LU1864133001")
 for _id, _share, _ccy, _isin, _note in (
         ("bg_peur", "P-EUR", "EUR", "LU1209144648", ""), ("bg_ieur", "I-EUR", "EUR", "LU1209143830", ""),
         ("bg_iusd", "I-USD", "USD", "LU1209144564", " The letter only names the EUR-hedged index; this share is compared with the USD-hedged version.")):
@@ -631,6 +659,7 @@ SERIES = {  # assets with their own source; every other fund: the assets printed
     "zprc": dict(fund="SPDR FTSE Global Convertible (ETF)", region="Global", label="ZPRC"),
     "gcvu": dict(fund="SPDR FTSE Global Convertible USD Hedged (ETF)", region="Global", label="GCVU"),
     "spdr_global": dict(fund="SPDR FTSE Global Convertible (ETF)", region="Global", label="all share classes"),
+    "lo": dict(fund="Lombard Odier Convertible Bond", region="Global"),
     "ecofi": dict(fund="Ecofi Convertibles Europe", region="Europe"),
     "calamos_cv": dict(fund="Calamos Convertible", region="US"),
     "calamos_gc": dict(fund="Calamos Global Convertible", region="Global"),
@@ -712,7 +741,14 @@ def calamos_assets(id, src, european=False):
     return [dict(id=id, date=d, aum_m=float(v.replace(",", "")) * (1000 if unit == "Billion" else 1), ccy="USD", flow_m="")]
 
 
+def lombard_odier_assets():
+    t = page_text(download(LO_PAGE.format(10030)))
+    v, d = re.search(r"Total Assets \(all classes\) in mn EUR ([\d.,]+) (\d\d\.\d\d\.20\d\d)", t).groups()
+    return [dict(id="lo", date=date_dmy(d), aum_m=float(v.replace(",", "")), ccy="EUR", flow_m="")]
+
+
 ASSETS = {
+    "Lombard Odier": lombard_odier_assets,
     "ICVT": ishares_assets,
     "CWB": lambda: ssga_assets("us", "us-en-cwb", "cwb"),
     "ZPRC": lambda: ssga_assets("emea", "emea-en-zprc-gy", "zprc", "spdr_global"),
