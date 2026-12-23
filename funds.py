@@ -408,6 +408,50 @@ def bg(share):
     return parse
 
 
+def mirabaud(t):
+    """Factsheet: monthly returns of the fund and of its index, compounded into each period; last 12 month-ends."""
+    s, end = t[t.index("Monthly & yearly performances"):], dt.date.fromisoformat(month_end(one(r"\n *\d+ (\w+ 20\d\d)", t)))
+    fund, bench = {}, {}
+    for y, a, b in re.findall(r"^ *Fund (20\d\d) ([^\n]+)\n *Benchmark ([^\n]+)", s, re.M):
+        y, n = int(y), end.month if int(y) == end.year else 12
+        for ret, line in ((fund, a), (bench, b)):
+            *months, year = [f(v) for v in line.split()]
+            if len(months) > n or (y == end.year and len(months) != n):
+                raise ValueError(f"{y}: {len(months)} months, expected {n}")
+            x = 1
+            for i, r in enumerate(months):  # the first year may start late
+                ret[y * 12 + n - len(months) + i] = r
+                x *= 1 + r / 100
+            if abs((x - 1) * 100 - year) > (0.1 if ret is fund else 0.2):  # the mid cap index is 0.12 off in 2022
+                raise ValueError(f"{y}: months compound to {(x - 1) * 100:.2f}, printed {year}")
+
+    def comp(ret, i, n):
+        x = 1
+        for k in range(i + 1 - n, i + 1):
+            if k not in ret:
+                return None
+            x *= 1 + ret[k] / 100
+        return round((x ** (12 / n if n > 12 else 1) - 1) * 100, 2)
+    out, last = [], end.year * 12 + end.month - 1
+    for i in range(last - 11, last + 1):
+        if i in fund:
+            y, m = divmod(i, 12)
+            d = dt.date(y + (m + 1) // 12, (m + 1) % 12 + 1, 1) - dt.timedelta(days=1)
+            out.append(dict({p + k: comp(ret, i, n) for p, ret in (("", fund), ("b_", bench))
+                             for k, n in (("r1m", 1), ("r3m", 3), ("ytd", m + 1), ("r1y", 12), ("r3y", 36), ("r5y", 60))}, date=d.isoformat()))
+    two = lambda label: [f(v) for v in re.search(r"\n *" + label + r" (-?[\d.]+) (-?[\d.]+)", t).groups()]
+    for label, k in (("Last month return \\(%\\)", "r1m"), ("Last 3 months return \\(%\\)", "r3m"), ("YTD return \\(%\\)", "ytd")):
+        printed = [f(v) for v in re.search(label + r" (-?[\d.]+) (-?[\d.]+)", t).groups()]
+        if any(abs(a - b) > 0.05 for a, b in zip(printed, (out[-1][k], out[-1]["b_" + k]))):
+            raise ValueError(f"{k}: computed {out[-1][k]}, printed {printed}")
+        out[-1].update({k: printed[0], "b_" + k: printed[1]})
+    de, du = two("Delta"), two("Effective duration")
+    size = re.search(r"Fund size \(in share class ccy\) ([\d.,']+) million (\w+)", t)
+    out[-1].update(nav=opt(r"\bNAV ([\d.]+)", t), aum_m=f(size[1].replace("'", "").replace(",", "")), aum_ccy=size[2], delta=de[0], b_delta=de[1],
+                   duration=du[0], b_duration=du[1], premium=opt(r"Conversion premium ([\d.]+)", t), **{"yield": opt(r"Yield to maturity \(%\) (-?[\d.]+)", t)})
+    return out
+
+
 def fcvt(t):
     s = t[t.index("Month End Performance"):]
     o = ["r3m", "ytd", "r1y", "r3y", "r5y"]
@@ -468,6 +512,16 @@ LO_BENCH = "FTSE Global Focus (LO-linked) Hedged "
 LO_PAGE = "https://am.lombardodier.com/professional/investment-funds/fund/1003/{}.html"
 add("lo_eur", "Lombard Odier Convertible Bond", "Global", "M A", "EUR", "base", LO_BENCH + "EUR", "pdf", lombard_odier, LO.format(10030), "LU0866416075", page=LO_PAGE.format(10030), note="Index as printed by Lombard Odier: over 3 and 5 years it differs from the same index in the Lazard and Schroder documents.")
 add("lo_usd", "Lombard Odier Convertible Bond", "Global", "M A USD", "USD", "hedged", LO_BENCH + "USD", "pdf", lombard_odier, LO.format(13340), "LU0988721758", page=LO_PAGE.format(13340), note="Index as printed by Lombard Odier: over 3 and 5 years it differs from the same index in the Lazard and Schroder documents.")
+MIR = "https://www.mirabaud-am.com/uploads/tx_mirabaudmam/funds/marketing/Monthly-Factsheet/MF_EN_Mirabaud---{}.pdf"
+MIR_PAGE = "https://www.mirabaud-am.com/en/funds/share-class/mirabaud-{}"
+MIDCAP = "FTSE All Cap Focus Mid Cap Hedged "
+MIR_NOTE = "1Y, 3Y and 5Y (and past months) compounded from the monthly returns in the factsheet."
+for _id, _fund, _share, _ccy, _hedge, _isin, _file, _page, _bench in (
+        ("mirabaud_eur", "Mirabaud Convertibles Global", "IH", "EUR", "hedged", "LU0963989560", "Convertibles-Global-IH-cap--EUR", "sustainable-convertibles-global-ih-cap-eur", FOCUS + " Hedged EUR"),
+        ("mirabaud_usd", "Mirabaud Convertibles Global", "I", "USD", "base", "LU0963989487", "Convertibles-Global-I-cap--USD", "sustainable-convertibles-global-i-cap-usd", FOCUS + " Hedged USD"),
+        ("mirabaud_disc_eur", "Mirabaud Discovery Convertibles", "IH", "EUR", "hedged", "LU2387355642", "Discovery-Convertibles-Global-IH-cap-EUR", "discovery-convertibles-global-ih-cap-eur", MIDCAP + "EUR"),
+        ("mirabaud_disc_usd", "Mirabaud Discovery Convertibles", "I", "USD", "base", "LU2387355568", "Discovery-Convertibles-Global-I-cap-USD", "discovery-convertibles-global-i-cap-usd", MIDCAP + "USD")):
+    add(_id, _fund, "Global", _share, _ccy, _hedge, _bench, "pdf", mirabaud, MIR.format(_file), _isin, page=MIR_PAGE.format(_page), note=MIR_NOTE)
 ALKEN = "https://www.affm.lu/Factsheets/Factsheet_AFGC_{}_EN.pdf"
 add("alken_seuh", "Alken Global Convertible", "Global", "SEUh", "EUR", "hedged", "none in the document", "pdf", alken, ALKEN.format("SEUH"), "LU1864133423")
 add("alken_eu1h", "Alken Global Convertible", "Global", "EU1h", "EUR", "hedged", "none in the document", "pdf", alken, ALKEN.format("EU1H"), "LU1864133696")
@@ -550,8 +604,6 @@ PENDING = [  # tracked, but no usable month-end figures yet
          why="Launched in June 2026: State Street shows no performance during the first year."),
     dict(fund="Advent Convertible (ETF)", region="US", shares="ACVT", why="Holdings are tracked daily; no performance figures in the fund page's text."),
     dict(fund="Calamos Convertible Equity Alternative (ETF)", region="US", shares="CVRT", why="Holdings are tracked daily; no performance figures in the fund page's text."),
-    dict(fund="Mirabaud Convertibles Global", region="Global", shares="IH-EUR LU0963989560, I-USD LU0963989487",
-         why="Latest factsheet available without an investor declaration: May 2025."),
     dict(fund="Generali Euro Convertibles", region="Europe", shares="FR0010034892", why="Monthly document behind a protected interface."),
     dict(fund="Médi-Convertibles", region="Europe", shares="FR0000297939", why="No monthly letter: to be computed from saved NAVs."),
     dict(fund="Fidelity Convertible Securities", region="US", shares="FCVSX", why="The site refuses automated downloads."),
