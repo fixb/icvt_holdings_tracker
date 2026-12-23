@@ -347,6 +347,45 @@ def ishares_page(t):
     return dict(perf(c, e, ["ytd", "r1m", "r3m"]), date=d.isoformat(), **perf(a, b, ["r1y", "r3y", "r5y"]))
 
 
+def bg(share):
+    """Newsletter: table of monthly returns since inception, compounded into each period; last 12 month-ends."""
+    def parse(t):
+        table = one(rf"\n *{share} Share Class\s*\n(.*?)(?:Share Class|Page \d)", t)
+        years = {int(y): pcts(v) for y, v in re.findall(r"^ *(20\d\d) ([^\n]+)", table, re.M)}
+        end = dt.date.fromisoformat(month_end(one(r"\n *([A-Z]+ 20\d\d)\s*\n", t)))
+        ret, first = [], min(years)
+        for y in range(first, end.year + 1):
+            *months, ytd, itd = years[y]  # the first year starts late, the last one ends early
+            n = end.month if y == end.year else 12
+            if len(months) > n or (y > first and len(months) != n):
+                raise ValueError(f"{y}: {len(months)} months, expected {n}")
+            x = 1
+            for r in months:
+                x *= 1 + r / 100
+            if abs((x - 1) * 100 - ytd) > 0.1:
+                raise ValueError(f"{y}: months compound to {(x - 1) * 100:.2f}, printed {ytd}")
+            ret += [(y * 12 + n - len(months) + i, r) for i, r in enumerate(months)]
+        nav = f(dict(zip(re.findall(r"Performance \(([\w-]+)\)", t), re.findall(r"NAV per Share \D{1,3}([\d,]+\.\d+)", t)))[share].replace(",", ""))
+        if abs(nav / 10 - 100 - itd) > 0.02:  # shares were launched at 1,000
+            raise ValueError(f"NAV {nav} doesn't match the return since inception, {itd}%")
+        out = []
+        for i in range(max(0, len(ret) - 12), len(ret)):
+            def comp(n):
+                if i + 1 < n:
+                    return None
+                x = 1
+                for _, r in ret[i + 1 - n:i + 1]:
+                    x *= 1 + r / 100
+                return round((x ** (12 / n if n > 12 else 1) - 1) * 100, 2)
+            y, m = divmod(ret[i][0], 12)
+            d = dt.date(y + (m + 1) // 12, (m + 1) % 12 + 1, 1) - dt.timedelta(days=1)
+            out.append(dict(date=d.isoformat(), r1m=comp(1), r3m=comp(3), ytd=comp(m + 1), r1y=comp(12), r3y=comp(36), r5y=comp(60)))
+        out[-1].update(ytd=years[end.year][-2], nav=nav, aum_m=f(one(r"Fund Assets € ([\d.]+)M", t)), aum_ccy="EUR",
+                       delta=opt(r"\n *Delta ([\d.]+)%", t), **{"yield": opt(r"Yield to maturity ([-\d.]+)%", t)})
+        return out
+    return parse
+
+
 def fcvt(t):
     s = t[t.index("Month End Performance"):]
     o = ["r3m", "ytd", "r1y", "r3y", "r5y"]
@@ -402,6 +441,12 @@ add("lazard_heur", "Lazard Convertible Global", "Global", "PC H-EUR", "EUR", "he
 add("lazard_husd", "Lazard Convertible Global", "Global", "PC H-USD", "USD", "hedged", FOCUS + " Hedged USD", "pdf", lazard, LAZ, "FR0013429446")
 add("lfde_eur", "LFDE World Convertibles SRI (ex LBPAM)", "Global", "I", "EUR", "hedged", FOCUS + " Hedged EUR", "pdf", lfde,
     "https://www.lbpam.com/publication/FundDoc/RGG/FR0014004IU7/French", "FR0014004IU7")
+for _id, _share, _ccy, _isin, _note in (
+        ("bg_peur", "P-EUR", "EUR", "LU1209144648", ""), ("bg_ieur", "I-EUR", "EUR", "LU1209143830", ""),
+        ("bg_iusd", "I-USD", "USD", "LU1209144564", " The letter only names the EUR-hedged index; this share is compared with the USD-hedged version.")):
+    add(_id, "Boussard & Gavaudan Convertible", "Global", _share, _ccy, "hedged", FOCUS + f" Hedged {_ccy}", "pdf", bg(_share), "", _isin,
+        doc="bg", page="https://www.boussard-gavaudan.com",
+        note="Compounded from the monthly returns in the letter; index figures from another manager's document." + _note)
 CAL = "https://www.calamosglobal.com/ucits/global-convertible-fund-i-{}-acc/"
 add("calamos_ucits_eur", "Calamos Global Convertible UCITS", "Global", "I EUR Acc", "EUR", "hedged", "FTSE Global Convertible (USD)",
     "html", calamos_ucits, CAL.format("eur"), note="The index is in USD while the share is hedged to EUR: the gap includes the hedging cost.")
@@ -467,8 +512,6 @@ PENDING = [  # tracked, but no usable month-end figures yet
          why="Launched in June 2026: State Street shows no performance during the first year."),
     dict(fund="Advent Convertible (ETF)", region="US", shares="ACVT", why="Holdings are tracked daily; no performance figures in the fund page's text."),
     dict(fund="Calamos Convertible Equity Alternative (ETF)", region="US", shares="CVRT", why="Holdings are tracked daily; no performance figures in the fund page's text."),
-    dict(fund="Boussard & Gavaudan Convertible", region="Global", shares="I-EUR LU1209143830, P-EUR LU1209144648, I-USD LU1209144564, P-USD LU1209144721",
-         why="The manager's fund page is not accessible from the tracker's location; without an account, Fundsquare only shows the latest NAVs."),
     dict(fund="Mirabaud Convertibles Global", region="Global", shares="IH-EUR LU0963989560, I-USD LU0963989487",
          why="Latest factsheet available without an investor declaration: May 2025."),
     dict(fund="Generali Euro Convertibles", region="Europe", shares="FR0010034892", why="Monthly document behind a protected interface."),
@@ -625,13 +668,14 @@ def main():
     a = sp.add_parser("fetch")
     a.add_argument("--only", choices=list(SRC))
     b = sp.add_parser("load")
-    b.add_argument("id", choices=list(SRC))
+    b.add_argument("id", choices=list(SRC) + sorted({S["doc"] for S in SRC.values() if S.get("doc")}))
     b.add_argument("file")
     sp.add_parser("report")
     args = p.parse_args()
     store, failed = read_store(), []
     if args.cmd == "load":
-        save(store, args.id, extract(args.id, args.file))
+        for id in [i for i, S in SRC.items() if args.id in (i, S.get("doc"))]:  # one letter can cover several shares
+            save(store, id, extract(id, args.file))
         write_store(store)
     elif args.cmd == "fetch":
         CACHE.mkdir(exist_ok=True)
