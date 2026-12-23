@@ -30,6 +30,8 @@ The report shows daily data for the last 12 months and month-end data before tha
 
 ICVT price = market value / par × 100 (implied price, % of par).
 
+ICVT month-to-date performance, bond by bond: change in the implied price (which includes accrued interest) plus the coupon paid, estimated from the coupon rate and maturity date (semi-annual). Contributions are compounded over the month; over Jan–Nov 2026 their monthly sum is within 0.16 point of the fund's official return.
+
 Exposure by issuer: lines are grouped by issuer using the 6-character CUSIP prefix (issuer code), the ISIN (across funds) and the name without "144A" and legal suffixes (Inc, Ltd, Corp…), so 144A/registered lines and renamed issuers (e.g. MicroStrategy → Strategy) are added up.
 
 Known ICVT gap: BlackRock has no holdings files from Jan 2 to Jul 4, 2017.

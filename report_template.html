@@ -104,6 +104,21 @@ tbody tr:hover{background:var(--hl);cursor:pointer}
     <div class="card"><h2>Top price decliners</h2><div id="loss"></div></div>
   </section>
 
+  <section class="card" id="mtdCard" style="display:none">
+    <h2 id="mT"></h2>
+    <div class="kpis" id="mK" style="margin-bottom:14px"></div>
+    <div class="grid2" style="margin-bottom:16px">
+      <div><h2>Top contributors</h2><div id="mUp"></div></div>
+      <div><h2>Top detractors</h2><div id="mDn"></div></div>
+    </div>
+    <div class="ctrl" style="margin-bottom:10px">
+      <h2 style="margin:0">All convertible bonds</h2>
+      <input id="qm" placeholder="Search (name, ISIN, sector)…" size="28">
+    </div>
+    <div class="scroll"><table id="mAll"></table></div>
+    <p class="sub">Performance = change in price plus the coupon paid during the month (estimated from the coupon rate and maturity date), from the previous month-end to the date selected at the top. Contribution = each day's weight × that day's performance, compounded over the month, in basis points of the fund (1 bp = 0.01%). The sum differs slightly from the fund's official return (cash, fees, valuation time). “since” / “until”: bond that entered or left the fund during the month.</p>
+  </section>
+
   <section class="card">
     <div class="ctrl" style="margin-bottom:10px">
       <h2 style="margin:0">Exposure by issuer</h2>
@@ -241,6 +256,7 @@ function render(){
   const mc = o=>`<tr data-k="${esc(o.x.key)}">${nm(o.x)}<td>${fmtN(o.x.h[r][P])} → ${fmtN(o.x.h[c][P])}</td><td>${sgn(o.p)}</td><td>${fmtN(o.x.h[c][W])}%</td></tr>`;
   $('#gain').innerHTML = lst(mv.filter(o=>o.p>0).sort((a,b)=>b.p-a.p), mc, ['Name','Price','Δ price','Weight']);
   $('#loss').innerHTML = lst(mv.filter(o=>o.p<0).sort((a,b)=>a.p-b.p), mc, ['Name','Price','Δ price','Weight']);
+  renderMtd();
   renderAll();
   renderIss();
 }
@@ -271,6 +287,71 @@ function renderIss(){
       const ls = o.g.lines.filter(x=>x.h[c]||x.h[r]).sort((a,b)=>((b.h[c]||[])[W]||0)-((a.h[c]||[])[W]||0));
       return head + ls.map(sub).join('');
     }).join('') + '</tbody>';
+}
+
+// ---- month-to-date performance (funds whose price basis is known: F.mtd)
+// coupon paid in (d0, d1], % of par: semi-annual, on the day and month of the maturity date
+function couponPaid(x, d0, d1){
+  if (!x.coupon || !x.maturity || x.ac!=='Fixed Income') return 0;
+  const mm=+x.maturity.slice(5,7), dd=+x.maturity.slice(8,10);
+  let sum=0;
+  for (let k=+d0.slice(0,4)*12 + +d0.slice(5,7)-1; k<=+d1.slice(0,4)*12 + +d1.slice(5,7)-1; k++){
+    const y=Math.floor(k/12), m=k%12+1;
+    if ((m-mm)%6) continue;
+    const day=Math.min(dd, new Date(Date.UTC(y,m,0)).getUTCDate()), pay=`${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+    if (pay<=d0 || pay>d1) continue;
+    // first coupon of a recent issue: accrued since issue, or skipped to the next date when under 45 days
+    const a=x.acc, days=a ? (y-a.slice(0,4))*360+(m-a.slice(5,7))*30+Math.min(30,day)-Math.min(30,+a.slice(8,10)) : 999;
+    sum += days<45 ? 0 : days<=225 ? x.coupon*days/360 : x.coupon/2;
+  }
+  return sum;
+}
+let mKey='ctr', mDir=-1;
+function monthPerf(c){
+  const m=D.dates[c].slice(0,7); let b=c; while (b>=0 && D.dates[b].slice(0,7)===m) b--;
+  if (b<0) return null;
+  const rows=[], L=D.lines.filter(x=>x.ac!=='Cash' && x.ac!=='Money Market');
+  // daily contributions are scaled by the month's growth so far: their sum is then the compounded return
+  const g=[1];
+  for (let i=b+1;i<=c;i++){
+    let R=0;
+    for (const x of L){ const u=x.h[i-1], v=x.h[i]; if (u && v && u[P] && v[P]!=null) R+=(u[MV]||0)/D.snaps[i-1].mv*((v[P]+couponPaid(x,D.dates[i-1],D.dates[i]))/u[P]-1); }
+    g.push(g[i-b-1]*(1+R));
+  }
+  for (const x of L){
+    let f=1, ctr=0, cpn=0, i0=null, i1=null;
+    for (let i=b+1;i<=c;i++){
+      const u=x.h[i-1], v=x.h[i];
+      if (!u || !v || !u[P] || v[P]==null) continue;
+      const k=couponPaid(x,D.dates[i-1],D.dates[i]), r=(v[P]+k)/u[P]-1;
+      f*=1+r; cpn+=k; ctr+=(u[MV]||0)/D.snaps[i-1].mv*r*1e4*g[i-b-1];
+      if (i0==null) i0=i-1; i1=i;
+    }
+    if (i0==null) continue;
+    rows.push({x, name:x.name, sector:x.sector, p0:x.h[i0][P], p1:x.h[i1][P], cpn, perf:(f-1)*100, ctr, w:x.h[c]?x.h[c][W]:null,
+      note:(i0>b?` <span class="tag">since ${fmtD(D.dates[i0]).slice(0,6)}</span>`:'')+(i1<c?` <span class="tag">until ${fmtD(D.dates[i1]).slice(0,6)}</span>`:'')});
+  }
+  return {b, rows};
+}
+function renderMtd(){
+  if (!F.mtd) return;
+  const c=+$('#dCur').value, M=monthPerf(c);
+  $('#mtdCard').style.display = M ? '' : 'none';
+  if (!M) return;
+  const cb=M.rows.filter(o=>o.x.ac==='Fixed Income'), up=cb.filter(o=>o.perf>0.005).length, dn=cb.filter(o=>o.perf<-0.005).length;
+  const s=cb.map(o=>o.perf).sort((a,b)=>a-b), med=s.length ? (s[(s.length-1)>>1]+s[s.length>>1])/2 : null, tot=M.rows.reduce((a,o)=>a+o.ctr,0);
+  $('#mT').textContent = `Convertible bond performance, ${fmtD(D.dates[M.b])} to ${fmtD(D.dates[c])}`;
+  $('#mK').innerHTML = [['All bonds (sum of contributions)', sgn(tot/100)], ['Median bond', sgn(med)], ['Bonds up / down', `${up} / ${dn}`]]
+    .map(([l,v])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('');
+  const nm = o => `<td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} ${tag(o.x)}${o.note}</td>`;
+  const lst = a => `<table><thead><tr><th class="l">Name</th><th>MTD</th><th>Contribution</th></tr></thead><tbody>${a.slice(0,10).map(o=>`<tr data-k="${esc(o.x.key)}">${nm(o)}<td>${sgn(o.perf)}</td><td>${sgn(o.ctr,1,' bp')}</td></tr>`).join('')}</tbody></table>`;
+  const by = [...M.rows].sort((a,b)=>b.ctr-a.ctr);
+  $('#mUp').innerHTML = lst(by.filter(o=>o.ctr>0)); $('#mDn').innerHTML = lst(by.filter(o=>o.ctr<0).reverse());
+  const q=$('#qm').value.trim().toLowerCase(), rows=M.rows.filter(o=>!q || (o.name+' '+o.x.isin+' '+o.sector).toLowerCase().includes(q));
+  rows.sort((a,b)=>{const u=a[mKey], v=b[mKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*mDir;});
+  const cols=[['name','Name','l'],['sector',SEC,'l'],['p0','Start price'],['p1','Price'],['cpn','Coupon paid'],['perf','MTD'],['ctr','Contribution, bp'],['w','Weight %']];
+  $('#mAll').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-m="${k}">${l}${mKey===k?(mDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
+    rows.map(o=>`<tr data-k="${esc(o.x.key)}">${nm(o)}<td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.p0)}</td><td>${fmtN(o.p1)}</td><td>${o.cpn?fmtN(o.cpn):'<span class="mut">–</span>'}</td><td>${sgn(o.perf)}</td><td>${sgn(o.ctr,1,'')}</td><td>${fmtN(o.w)}</td></tr>`).join('') + '</tbody>';
 }
 
 let sortKey = 'w', sortDir = -1;
@@ -344,6 +425,8 @@ document.addEventListener('click', e=>{
   if (ti){ const k=ti.dataset.is; if(k==='spark') return; isDir = isKey===k ? -isDir : (['name','sector'].includes(k)?1:-1); isKey=k; renderIss(); return; }
   const ir = e.target.closest('tr[data-i]');
   if (ir){ const id=+ir.dataset.i; openIss.has(id)?openIss.delete(id):openIss.add(id); renderIss(); if (openIss.has(id)) detailIss(id); return; }
+  const tm = e.target.closest('th[data-m]');
+  if (tm){ const k=tm.dataset.m; mDir = mKey===k ? -mDir : (['name','sector'].includes(k)?1:-1); mKey=k; renderMtd(); return; }
   const th = e.target.closest('th[data-s]');
   if (th){ const k=th.dataset.s; if(k==='spark') return; sortDir = sortKey===k ? -sortDir : (['name','sector','mat'].includes(k)?1:-1); sortKey=k; renderAll(); return; }
   const tr = e.target.closest('tr[data-k]'); if (tr) detail(tr.dataset.k);
@@ -351,6 +434,7 @@ document.addEventListener('click', e=>{
 $('#dCur').onchange = $('#dRef').onchange = render;
 $('#q').oninput = $('#onlyFI').onchange = renderAll;
 $('#qi').oninput = renderIss;
+$('#qm').oninput = renderMtd;
 render();
 </script>
 </body>

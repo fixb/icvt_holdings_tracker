@@ -410,8 +410,8 @@ FUNDS = {
                    ["Expense ratio", "0.20%"], ["Inception", "Jun 2, 2015"], ["Exchange", "Cboe BZX"],
                    ["Distributions", "Monthly"]],
             url="https://www.ishares.com/us/products/272819/ishares-convertible-bond-etf",
-            link="iShares fund page", price_note="Price = market value / par × 100 (implied price, % of par)",
-            source="Data: © BlackRock / iShares.")),
+            link="iShares fund page", price_note="Price = market value / par × 100 (implied price, % of par, accrued interest included)",
+            mtd=True, source="Data: © BlackRock / iShares.")),
     "GCVU": dict(
         parse=parse_ssga, latest=GCVU_URL, dated=None,
         db="gcvu.db", report="gcvu.html", raw="GCVU_{d}.xlsx",
@@ -631,6 +631,24 @@ def group_issuers(info, ids, series):
     return iss_of, names
 
 
+def accrual_dates(all_dates):
+    """ICVT: {key: date interest starts to accrue}, from the raw files (last one of each of the last 13 months).
+    Needed for the first coupon of recent issues; the date isn't in the database."""
+    last, out = {}, {}
+    for d in all_dates:
+        last[d[:7]] = d
+    for d in [last[m] for m in sorted(last)[-13:]]:
+        path = RAW / f"ICVT_{d}.csv.gz"
+        if not path.exists():
+            continue
+        text = gzip.decompress(path.read_bytes()).decode("utf-8-sig", errors="replace")
+        for r in csv.DictReader(io.StringIO(text[text.index("Name,Sector"):])):
+            acc = parse_date(r.get("Accrual Date") or "")
+            if acc:
+                out[(r.get("ISIN") or "").strip()] = acc
+    return out
+
+
 def build_data(con, fund):
     all_dates = [r[0] for r in con.execute("SELECT as_of FROM snapshots ORDER BY as_of")]
     dates = report_dates(all_dates)
@@ -653,6 +671,7 @@ def build_data(con, fund):
     iss_of, issuers = group_issuers(info, ids, series)
     r2 = lambda x, k: None if x is None else round(x, k)
     with_mv = fund != "ICVT"
+    accrual = accrual_dates(all_dates) if fund == "ICVT" else {}
     out = []
     for key, s in series.items():
         lo, hi = min(s), max(s)
@@ -661,6 +680,8 @@ def build_data(con, fund):
                         p=[r2(s[i][0], 3) if i in s else None for i in rng],
                         q=[None if i not in s or s[i][1] is None else int(round(s[i][1])) for i in rng],
                         w=[r2(s[i][2], 3) if i in s else None for i in rng]))
+        if info[key]["isin"] in accrual:
+            out[-1]["acc"] = accrual[info[key]["isin"]]
         if with_mv:  # par is in local currency: ship the USD market value
             out[-1]["m"] = [None if i not in s or s[i][3] is None else int(round(s[i][3])) for i in rng]
     return dict(fund=FUNDS[fund]["page"], funds=[[k, f["report"]] for k, f in FUNDS.items()] + [["Compare", "compare.html"], ["Funds (monthly)", "funds.html"]],
