@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convertible bond funds – monthly performance</title>
+<style>
+:root{--bg:#fbfbfa;--card:#fff;--ink:#1d1d1b;--mut:#6b6b66;--line:#e6e5e0;--up:#1a7f4b;--dn:#c0392b;--acc:#2f5d9e;--hl:#f3f2ee}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--ink:#ecebe6;--mut:#9a9992;--line:#33332f;--up:#4cc38a;--dn:#ef6f61;--acc:#7aa7e6;--hl:#262624}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:20px 28px 8px}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:15px;margin:0 0 10px}
+.sub{color:var(--mut);font-size:13px}
+.about{max-width:900px;margin:6px 0 10px;font-size:14px}
+.facts{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0 0 10px;padding:0;list-style:none;font-size:13px}
+.facts li span{color:var(--mut);margin-right:5px}
+.facts b{font-weight:600;font-variant-numeric:tabular-nums}
+a{color:var(--acc)}
+nav.funds{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+nav.funds a{padding:3px 10px;border:1px solid var(--line);border-radius:14px;text-decoration:none;font-size:13px;font-weight:600}
+nav.funds a.on{background:var(--acc);border-color:var(--acc);color:var(--card)}
+main{padding:8px 28px 40px;display:grid;gap:18px;min-width:0}
+.card{min-width:0;overflow-x:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.ctrl{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+select,input{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.kpi .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.kpi .l{color:var(--mut);font-size:12px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:18px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-size:12px;color:var(--mut);font-weight:600;cursor:pointer;user-select:none;position:sticky;top:0;background:var(--card)}
+td:first-child,th:first-child,td.l,th.l{text-align:left}
+td.nm{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+tbody tr:hover{background:var(--hl);cursor:pointer}
+.up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:9px;background:var(--hl);color:var(--mut)}
+.scroll{max-height:620px;overflow:auto}
+.empty{color:var(--mut);font-style:italic;padding:6px 0}
+td small{display:block;font-size:11px}
+tr.grp td{background:var(--hl);font-weight:600;font-size:12px;color:var(--mut)}
+#perf td:first-child,#perf th:first-child{position:sticky;left:0;background:var(--card);z-index:1}
+#perf th:first-child{z-index:2}
+#perf tr.grp td:first-child{background:var(--hl)}
+tbody tr:hover{cursor:default}
+td.nm{max-width:330px} td.wrap{white-space:normal;min-width:260px}
+@media (max-width:900px){header{padding:16px 16px 6px} main{padding:6px 16px 30px;gap:14px}}
+@media (max-width:600px){body{font-size:13px} header{padding:12px 12px 4px} main{padding:4px 10px 24px;gap:10px} .card{padding:12px} th,td{padding:5px 4px} td.nm{max-width:150px} select{font-size:16px}}
+</style>
+</head>
+<body>
+<header>
+  <nav class="funds"><a href="index.html">ICVT</a><a href="gcvu.html">GCVU</a><a href="cwb.html">CWB</a><a href="fcvt.html">FCVT</a><a href="acvt.html">ACVT</a><a href="cvrt.html">CVRT</a><a href="compare.html">Compare</a><a href="funds.html" class="on">Funds (monthly)</a></nav>
+  <h1>Convertible bond funds – month-end performance</h1>
+  <p class="about">Returns net of fees, as printed in each manager's letter or fund page, next to the benchmark named in the same document. 1M to 1Y are cumulative; 3Y and 5Y are annualised.</p>
+  <div class="sub" id="meta"></div>
+</header>
+<main>
+  <section class="card ctrl">
+    <label>Month-end: <select id="d"></select></label>
+    <label>Region: <select id="reg"><option value="">All</option><option>Global</option><option>Europe</option><option>US</option></select></label>
+    <label>Share currency: <select id="ccy"><option value="">All</option><option>EUR</option><option>USD</option></select></label>
+    <label>Show: <select id="mode"><option value="f">Fund return (excess below)</option><option value="x">Excess vs benchmark</option><option value="b">Benchmark return</option></select></label>
+  </section>
+  <section class="card">
+    <h2>Performance, %</h2>
+    <div class="scroll" style="max-height:none"><table id="perf"></table></div>
+    <p class="sub">Compare funds within one currency: EUR-hedged and USD shares differ by the EUR/USD interest-rate gap, not by management. “base” = share in the fund's own currency.</p>
+  </section>
+  <section class="card">
+    <h2>Portfolio characteristics (fund / benchmark)</h2>
+    <div class="scroll"><table id="car"></table></div>
+    <p class="sub">Only what each document prints. Definitions vary between managers (delta or equity sensitivity, modified or effective duration, yield to maturity or to worst).</p>
+  </section>
+  <section class="card"><h2>Largest positions</h2><div id="top"></div></section>
+  <section class="card"><h2>Followed, no month-end figures yet</h2><div class="scroll"><table id="pend"></table></div></section>
+</main>
+<script>
+const D = /*__DATA__*/null;
+const $ = s => document.querySelector(s);
+const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = (x,d=2) => x==null ? '–' : x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const sgn = (x,suf='') => x==null ? '<span class="mut">–</span>' : `<span class="${x>0?'up':x<0?'dn':''}">${x>0?'+':''}${fmt(x)}${suf}</span>`;
+const fmtD = d => new Date(d+'T12:00').toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'});
+const PER = [['r1m','1M'],['r3m','3M'],['ytd','YTD'],['r1y','1Y'],['r3y','3Y p.a.'],['r5y','5Y p.a.']];
+const dates = [...new Set(D.rows.map(r=>r.date))].sort().reverse();
+const count = d => D.rows.filter(r=>r.date===d).length;
+$('#d').innerHTML = dates.map(d=>`<option value="${d}">${fmtD(d)} (${count(d)} shares)</option>`).join('');
+$('#d').value = dates.find(d => count(d) >= Math.max(...dates.map(count))/2);
+$('#meta').textContent = `Figures: © each manager, extracted automatically; check the document before relying on them · generated ${D.generated.replace('T',' ')}`;
+let key = 'ytd', dir = -1;
+const ex = (r,p) => r[p]==null || r['b_'+p]==null ? null : r[p]-r['b_'+p];
+const val = (r,p) => ({f:r[p], x:ex(r,p), b:r['b_'+p]})[$('#mode').value];
+function name(r){
+  const f = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.fund)}</a>` : esc(r.fund);
+  return `<td class="nm" title="${esc(r.fund)} · ${esc(r.isin||'')}${r.note?' · '+esc(r.note):''}">${f} <span class="tag">${esc(r.share)}</span>${r.note?' <span class="tag">*</span>':''}</td>`;
+}
+function render(){
+  const mode = $('#mode').value;
+  const rows = D.rows.filter(r => r.date===$('#d').value && (!$('#reg').value || r.region===$('#reg').value) && (!$('#ccy').value || r.ccy===$('#ccy').value));
+  const by = (a,b) => { if (key==='fund') return a.fund.localeCompare(b.fund)*dir; const u=val(a,key), v=val(b,key); return u==null ? (v==null?0:1) : v==null ? -1 : (u-v)*dir; };
+  const cell = (r,p) => mode==='f' ? `<td>${sgn(r[p])}${ex(r,p)!=null?`<small class="mut">${ex(r,p)>0?'+':''}${fmt(ex(r,p))}</small>`:''}</td>` : `<td>${sgn(val(r,p))}</td>`;
+  const th = (k,l,c='') => `<th class="${c}" data-k="${k}">${l}${key===k?(dir>0?' ▲':' ▼'):''}</th>`;
+  $('#perf').innerHTML = `<thead><tr>${th('fund','Fund','l')}<th class="l">Currency</th>${PER.map(([k,l])=>th(k,l)).join('')}<th class="l">Benchmark</th></tr></thead><tbody>` +
+    ['Global','Europe','US'].map(g => { const x = rows.filter(r=>r.region===g).sort(by); return !x.length ? '' :
+      `<tr class="grp"><td>${g}</td><td colspan="8"></td></tr>` + x.map(r => `<tr>${name(r)}<td class="l">${esc(r.ccy)} <span class="mut">${esc(r.hedge)}</span></td>${PER.map(([p])=>cell(r,p)).join('')}<td class="l mut">${esc(r.bench)}</td></tr>`).join(''); }).join('') + '</tbody>'
+    + (rows.some(r=>r.note) ? '<caption class="sub" style="caption-side:bottom;text-align:left;padding-top:8px">' + [...new Set(rows.filter(r=>r.note).map(r=>`* ${esc(r.fund)} ${esc(r.share)}: ${esc(r.note)}`))].join('<br>') + '</caption>' : '');
+  const pair = (r,k,suf='') => r[k]==null ? '–' : fmt(r[k],1)+suf + (r['b_'+k]!=null ? ` <span class="mut">/ ${fmt(r['b_'+k],1)}${suf}</span>` : '');
+  const car = rows.filter(r => ['nav','aum_m','delta','duration','yield','premium'].some(k=>r[k]!=null)).sort((a,b)=>(b.delta??-1)-(a.delta??-1));
+  $('#car').innerHTML = `<thead><tr><th class="l">Fund</th><th>Delta</th><th>Duration</th><th>Yield</th><th>Premium</th><th>NAV</th><th>Fund assets (m)</th></tr></thead><tbody>` + car.map(r => `<tr>${name(r)}<td>${pair(r,'delta','%')}</td><td>${pair(r,'duration')}</td><td>${r.yield==null?'–':fmt(r.yield)+'%'}</td><td>${r.premium==null?'–':fmt(r.premium,1)+'%'}</td><td>${r.nav==null?'–':fmt(r.nav)+' '+esc(r.ccy)}</td><td>${r.aum_m==null?'–':fmt(r.aum_m,0)+' '+esc(r.aum_ccy)}</td></tr>`).join('') + '</tbody>';
+  const tops = rows.filter(r=>r.top.length);
+  $('#top').innerHTML = tops.length ? tops.map(r=>`<p><b>${esc(r.fund)}</b><br>${r.top.map(([n,w])=>`${esc(n)} <b>${fmt(w)}%</b>`).join(' · ')}</p>`).join('') : '<div class="empty">None extracted for this selection</div>';
+}
+$('#pend').innerHTML = '<thead><tr><th class="l">Fund</th><th class="l">Shares</th><th class="l">Why</th></tr></thead><tbody>' + D.pending.map(p=>`<tr><td class="l">${esc(p.fund)} <span class="tag">${esc(p.region)}</span></td><td class="l wrap mut">${esc(p.shares)}</td><td class="l wrap">${esc(p.why)}</td></tr>`).join('') + '</tbody>';
+document.addEventListener('click', e => { const t=e.target.closest('th[data-k]'); if (!t) return; const k=t.dataset.k; dir = key===k ? -dir : k==='fund' ? 1 : -1; key=k; render(); });
+['#d','#reg','#ccy','#mode'].forEach(s => $(s).onchange = render);
+render();
+</script>
+</body>
+</html>

@@ -15,7 +15,7 @@ h2{font-size:15px;margin:0 0 10px}
 .sub{color:var(--mut);font-size:13px}
 .about{max-width:900px;margin:6px 0 10px;font-size:14px}
 a{color:var(--acc)}
-nav.funds{display:flex;gap:6px;margin:0 0 10px}
+nav.funds{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
 nav.funds a{padding:3px 10px;border:1px solid var(--line);border-radius:14px;text-decoration:none;font-size:13px;font-weight:600}
 nav.funds a.on{background:var(--acc);border-color:var(--acc);color:var(--card)}
 main{padding:8px 28px 40px;display:grid;gap:18px;min-width:0}
@@ -74,6 +74,8 @@ tr.sub td:first-child{padding-left:26px}
 </header>
 <main>
   <section class="card ctrl">
+    <label>Fund A: <select id="fA"></select></label>
+    <label>Fund B: <select id="fB"></select></label>
     <label>Date: <select id="dCur"></select></label>
     <span class="sub">Weights are % of each fund. Overlap = Σ over issuers of the smaller of the two weights.</span>
   </section>
@@ -102,8 +104,8 @@ tr.sub td:first-child{padding-left:26px}
   </section>
 
   <section class="grid2">
-    <div class="card"><h2>By sector</h2><div class="sub" style="margin-bottom:6px">GCVU has no sector data: its lines take the sector of the same issuer in ICVT, the rest is “Not in ICVT”.</div><div id="bSec"></div></div>
-    <div class="card"><h2>By country</h2><div class="sub" style="margin-bottom:6px">Not quite like for like: iShares gives the country of risk, State Street the country of issue (e.g. Alibaba: China vs Cayman Islands).</div><div id="bLoc"></div></div>
+    <div class="card"><h2>By sector</h2><div class="sub" style="margin-bottom:6px">Only ICVT gives sectors: the other funds' lines take the sector of the same issuer in ICVT, the rest is “Not in ICVT”.</div><div id="bSec"></div></div>
+    <div class="card"><h2>By country</h2><div class="sub" style="margin-bottom:6px">Not quite like for like: ICVT gives the country of risk, GCVU the country of issue (e.g. Alibaba: China vs Cayman Islands), CWB and FCVT none (taken from the same issuer in the other two when known).</div><div id="bLoc"></div></div>
     <div class="card"><h2>By currency</h2><div id="bCcy"></div></div>
     <div class="card"><h2>By maturity year</h2><div id="bMat"></div></div>
   </section>
@@ -113,12 +115,21 @@ tr.sub td:first-child{padding-left:26px}
       <h2 style="margin:0">Same bonds in both funds</h2>
       <span class="sub" id="sCount"></span>
     </div>
-    <div class="sub" style="margin-bottom:8px">Same ISIN. ICVT price is implied (market value / par); GCVU price is State Street's. A gap usually means different pricing sources or times.</div>
+    <div class="sub" style="margin-bottom:8px">Same ISIN. GCVU prices are State Street's; ICVT, CWB and FCVT prices are implied (market value / par, or per share for preferreds). A gap usually means different pricing sources or times.</div>
     <div class="scroll"><table id="same"></table></div>
   </section>
 </main>
 <script>
-const D = /*__DATA__*/null;
+const R = /*__DATA__*/null;
+// the page compares two funds, chosen in the URL (?a=ICVT&b=GCVU), on the dates both have
+const pick = (k, def) => { const i = R.funds.findIndex(f => f.ticker === new URLSearchParams(location.search).get(k)); return i < 0 ? def : i; };
+const PA = pick('a', 0); let PB = pick('b', PA ? 0 : 1); if (PB === PA) PB = PA ? 0 : 1;
+const DI = R.dates.map((_,i) => i).filter(i => R.funds[PA].has[i] && R.funds[PB].has[i]);
+const D = {...R, dates: DI.map(i => R.dates[i]), funds: [R.funds[PA], R.funds[PB]],
+  lines: R.lines.filter(x => x.f === PA || x.f === PB).map(x => {
+    const y = {...x, f: x.f === PA ? 0 : 1, s: 0};
+    for (const k of ['p','w','m']) y[k] = DI.map(i => x[k][i - x.s] ?? null);
+    return y; })};
 const $ = s => document.querySelector(s);
 const fmtN = (x, d=2) => x==null ? '–' : x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const fmtM = x => x==null ? '–' : Math.abs(x)<1e6 ? Math.round(x/1e3).toLocaleString('en-US')+'K' : (x/1e6).toLocaleString('en-US',{maximumFractionDigits:1})+'M';
@@ -134,11 +145,15 @@ const BOND = x => x.ac !== 'Cash' && x.ac !== 'Money Market';
 
 // header
 document.title = `${A} vs ${B} – comparison`;
-$('#h1').textContent = `${A} vs ${B} – how much do the two convertible ETFs overlap?`;
-$('#about').textContent = `${A} (${D.funds[0].name}) holds U.S. dollar convertibles only; ${B} (${D.funds[1].name}) is global and hedged to USD. `
+$('#h1').textContent = `${A} vs ${B} – how much do the two funds overlap?`;
+$('#about').textContent = `${A}: ${D.funds[0].name}. ${B}: ${D.funds[1].name}. `
   + `Issuers are matched across the two funds by ISIN, by CUSIP issuer code and by name (without "144A", "Inc", "Ltd"…), so a company counts once even when the funds hold different bonds of it.`;
-$('#funds').innerHTML = D.funds.map(f => `<a href="${esc(f.report)}">${esc(f.ticker)}</a>`).join('') + '<a href="compare.html" class="on">Compare</a>';
-$('#meta').textContent = `${n} common date${n>1?'s':''} (${fmtD(D.dates[0])} – ${fmtD(D.dates[n-1])}) · ${B} history starts Dec 17, 2026 · report generated ${D.generated.replace('T',' ')}`;
+$('#funds').innerHTML = R.funds.map(f => `<a href="${esc(f.report)}">${esc(f.ticker)}</a>`).join('') + '<a href="compare.html" class="on">Compare</a><a href="funds.html">Funds (monthly)</a>';
+[['#fA',PA],['#fB',PB]].forEach(([el,i]) => {
+  $(el).innerHTML = R.funds.map(f => `<option>${esc(f.ticker)}</option>`).join(''); $(el).value = R.funds[i].ticker;
+  $(el).onchange = () => { let a=$('#fA').value, b=$('#fB').value; if (a===b){ if (el==='#fA') b=A; else a=B; } location.search = `?a=${a}&b=${b}`; };
+});
+$('#meta').textContent = `${n} common date${n>1?'s':''} (${fmtD(D.dates[0])} – ${fmtD(D.dates[n-1])}) · report generated ${D.generated.replace('T',' ')}`;
 $('#iFilt').options[2].text = `Only in ${A}`; $('#iFilt').options[3].text = `Only in ${B}`;
 $('#tLeg').innerHTML = `<span><i style="background:var(--acc)"></i>Overlap, % (left axis)</span><span><i style="background:var(--mut)"></i>Common issuers (right axis)</span>`;
 const sel = $('#dCur');
@@ -257,7 +272,7 @@ function renderSame(){
 }
 
 function trend(){
-  if (n < 2){ $('#trend').innerHTML = `<div class="empty">Only one common date so far (${B} history starts Dec 17, 2026): the chart appears from the second day.</div>`; $('#tLeg').style.display='none'; return; }
+  if (n < 2){ $('#trend').innerHTML = `<div class="empty">Only one common date so far (${A} / ${B}): the chart appears from the second day.</div>`; $('#tLeg').style.display='none'; return; }
   const pts = D.dates.map((d,i) => ({i, ...overlap(i)}));
   const W=Math.max(320,$('#trend').clientWidth||900),H=W<600?200:230,m={l:44,r:44,t:10,b:28};
   const rng = a => {let lo=Math.min(...a),hi=Math.max(...a); if(hi===lo){lo-=1;hi+=1;} const pad=(hi-lo)*.1; return [lo-pad,hi+pad];};

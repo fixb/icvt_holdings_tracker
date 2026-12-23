@@ -18,7 +18,7 @@ h2{font-size:15px;margin:0 0 10px}
 .facts li span{color:var(--mut);margin-right:5px}
 .facts b{font-weight:600;font-variant-numeric:tabular-nums}
 a{color:var(--acc)}
-nav.funds{display:flex;gap:6px;margin:0 0 10px}
+nav.funds{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
 nav.funds a{padding:3px 10px;border:1px solid var(--line);border-radius:14px;text-decoration:none;font-size:13px;font-weight:600}
 nav.funds a.on{background:var(--acc);border-color:var(--acc);color:var(--card)}
 main{padding:8px 28px 40px;display:grid;gap:18px;min-width:0}
@@ -164,6 +164,7 @@ $('#funds').innerHTML = D.funds.map(([t,href]) => `<a href="${esc(href)}" class=
 $('#pnote').textContent = F.price_note;
 // no sector data (GCVU): show the country instead
 const HAS_SEC = D.lines.some(x => x.sector);
+const HAS_LOC = D.lines.some(x => x.loc);
 const SEC = HAS_SEC ? 'Sector' : 'Country';
 if (!HAS_SEC) D.lines.forEach(x => { x.sector = x.loc; });
 const MULTI_CCY = new Set(D.lines.filter(x=>x.ac==='Fixed Income').map(x=>x.ccy)).size > 1;
@@ -191,7 +192,7 @@ const openIss = new Set();
   const cash = D.lines.filter(x => (x.ac==='Cash'||x.ac==='Money Market') && x.h[k]).reduce((a,x)=>a+(x.h[k][W]||0),0);
   $('#live').innerHTML = [
     ['Net assets', '$'+fmtM(s.mv)], ...(s.shares ? [['NAV / share ≈', '$'+fmtN(s.mv/s.shares)], ['Shares outstanding', fmtM(s.shares)]] : []),
-    ['Holdings', s.n], ['Issuers', held], ['Cash', fmtN(cash,1)+'%'], [HAS_SEC?'Top sectors':'Top countries', top3],
+    ['Holdings', s.n], ['Issuers', held], ['Cash', fmtN(cash,1)+'%'], ...(HAS_SEC || HAS_LOC ? [[HAS_SEC?'Top sectors':'Top countries', top3]] : []),
     ...(MULTI_CCY ? [['Top currencies', topCcy]] : []), ['As of', fmtD(D.dates[k])],
   ].map(([l,v]) => `<li><span>${l}</span><b>${v}</b></li>`).join('');
 }

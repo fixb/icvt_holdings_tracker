@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Daily tracker for the holdings of convertible bond ETFs:
-ICVT (iShares Convertible Bond ETF) and GCVU (SPDR FTSE Global Convertible Bond USD Hdg UCITS ETF).
+"""Daily tracker for the holdings of convertible bond ETFs: ICVT (iShares), GCVU (SPDR Global UCITS),
+CWB (SPDR Bloomberg U.S.), FCVT (First Trust SSI), ACVT (Advent) and CVRT (Calamos).
 
 Usage (--fund defaults to ICVT):
   python3 icvt.py fetch [--fund GCVU]  # download the latest holdings file
@@ -9,7 +9,7 @@ Usage (--fund defaults to ICVT):
   python3 icvt.py backfill --since 2015-06-01    # ICVT only: full history since inception
   python3 icvt.py report [--fund GCVU] # generate the fund's report page
   python3 icvt.py daily                # fetch + report, all funds, + comparison (for the morning job)
-  python3 icvt.py compare              # generate compare.html (ICVT vs GCVU)
+  python3 icvt.py compare              # generate compare.html (any two funds)
   python3 icvt.py rebuild [--fund GCVU] # rebuild the fund's database from raw/
   python3 icvt.py fetchraw --fund GCVU  # latest file into raw/ only (cloud backup job)
   python3 icvt.py sync                  # load raw/ files missing from the databases
@@ -19,10 +19,13 @@ ICVT price: the iShares file has no price column. We compute an implied price
 and Market Value / quantity for equity lines (preferreds, warrants).
 GCVU: State Street gives the price (% of par, local currency) and the market value in USD;
 it only publishes the latest file, so its history starts on Dec 17, 2026.
+CWB, FCVT, ACVT, CVRT: implied price like ICVT; only the latest holdings are published (history from Dec 21, 2026).
 """
 import argparse
+import collections
 import csv
 import gzip
+import html
 import datetime as dt
 import io
 import json
@@ -46,6 +49,11 @@ DATED_URL = ("https://www.blackrock.com/varnish-api/blk-one01-product-data/produ
              "api/v1/get-fund-document?appType=PRODUCT_PAGE&appSubType=ISHARES"
              "&targetSite=us-ishares&locale=en_US&portfolioId=272819&userType=individual"
              "&asOfDate={d}&component=holdings")
+CWB_URL = ("https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/"
+           "holdings-daily-us-en-cwb.xlsx")
+FCVT_URL = "https://www.ftportfolios.com/Retail/Etf/EtfHoldings.aspx?Ticker=FCVT"
+ACVT_URL = "https://www.adventetf.com/assets/data/FilepointAdvent.40D2.D2_ETF_Holdings.csv"
+CVRT_URL = "https://www.calamos.com/downloadHoldings/F87/CVRTHoldings.csv"
 GCVU_URL = ("https://www.ssga.com/library-content/products/fund-data/etfs/emea/"
             "holdings-daily-emea-en-gcvux-i2.xlsx")
 
@@ -215,6 +223,169 @@ def parse_ssga(data):
     return parse_dmy(meta.get("Holdings As Of")), None, list(agg.values())
 
 
+def aggregate(rows):
+    """Add up lines with the same key (e.g. several cash lines)."""
+    agg = {}
+    for r in rows:
+        if r["key"] in agg:
+            a = agg[r["key"]]
+            for f in ("market_value", "weight", "par"):
+                if r[f] is not None:
+                    a[f] = (a[f] or 0) + r[f]
+        else:
+            agg[r["key"]] = r
+    return list(agg.values())
+
+
+def us_isin(cusip):
+    """ISIN of a CUSIP: 'US' + CUSIP + check digit; '-' for CINS (foreign) or non-CUSIP codes."""
+    if not re.fullmatch(r"\d[0-9A-Z]{8}", cusip or ""):
+        return "-"
+    digits = "".join(str(int(c, 36)) for c in "US" + cusip)
+    total = sum(sum(divmod(int(d) * (2 if i % 2 == 0 else 1), 10))
+                for i, d in enumerate(reversed(digits)))
+    return f"US{cusip}{-total % 10}"
+
+
+def line(name, asset_class, mv, weight, par, cusip, isin, currency="USD", coupon=None, maturity=None):
+    """A holdings row whose price is implied from the market value (% of par, or per share)."""
+    price = mv / par * (100 if asset_class == "Fixed Income" else 1) if mv is not None and par else None
+    return dict(key=isin if isin != "-" else cusip if cusip != "-" else name, name=name, sector="",
+                asset_class=asset_class, market_value=mv, weight=weight, par=par, price=price,
+                cusip=cusip, isin=isin, location="", currency=currency, coupon=coupon,
+                maturity=maturity, ytm=None, ytw=None, duration=None)
+
+
+def mdy(s):
+    try:
+        return dt.datetime.strptime((s or "").strip(), "%m/%d/%Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+def parse_ssga_us(data):
+    """State Street daily holdings .xlsx (U.S. SPDR ETFs): no price, no country."""
+    if not data.startswith(b"PK"):
+        raise RuntimeError("State Street returned something else than an .xlsx (URL changed?)")
+    as_of, header, out = None, None, []
+    for r in xlsx_rows(data):
+        if header is None:
+            if r.get("A") == "Name" and r.get("B") == "Identifier":
+                header = {v: k for k, v in r.items()}
+            elif r.get("A") == "Holdings:":
+                as_of = parse_dmy(r.get("B", "").replace("As of", ""))
+            continue
+        g = lambda f: (r.get(header.get(f, "?")) or "").strip()
+        if not g("Name") or not g("Weight"):
+            break  # end of table (legal text)
+        code, maturity = g("Identifier"), mdy(g("Maturity"))
+        isin = code if re.fullmatch(r"[A-Z]{2}[0-9A-Z]{9}\d", code) else "-"
+        cusip = isin[2:11] if isin[:2] in ("US", "CA") else code if len(code) == 9 else "-"
+        if "MONEY MARKET" in g("Name").upper():
+            ac, maturity = "Money Market", None
+        elif isin == "-" and cusip == "-":
+            ac = "Cash"
+        else:
+            ac = "Fixed Income" if maturity else "Equity"  # mandatory/perpetual preferreds: no maturity
+        # "SNOWFLAKE INC SR UNSECURED 144A 10/29 0.0000" -> "SNOWFLAKE INC"
+        name = re.sub(r"\s+((SR|JR|1ST|2ND|SUB\w*)\s.*|COMPANY GUAR.*|SECURED.*|UNSECURED.*|BANK GUARANT.*|"
+                      r"\d\d/\d\d [\d.]+)$", "", g("Name"))
+        out.append(line(name, ac, num(g("Market Value")), num(g("Weight")), num(g("Par Value")), cusip, isin,
+                        g("Local Currency"), num(g("Coupon")) if ac == "Fixed Income" else None, maturity))
+    if header is None or not out:
+        raise RuntimeError("State Street: holdings table not found")
+    return as_of, None, aggregate(out)
+
+
+FT_COLS = ["Security Name", "Identifier", "CUSIP", "Shares / Quantity", "Market Value", "Weighting"]
+
+
+def ftportfolios_csv(data):
+    """First Trust holdings page -> CSV (date line, header, table), the raw file we keep."""
+    page = data.decode("utf-8", errors="replace")
+    text = lambda c: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", c))).strip()
+    rows = [[text(c) for c in re.findall(r"(?s)<td[^>]*>(.*?)</td>", r)]
+            for r in re.findall(r"(?s)<tr[^>]*>(.*?)</tr>", page)]
+    date = re.search(r"as of\s*(\d{1,2}/\d{1,2}/\d{4})", text(page))
+    if FT_COLS not in rows or not date:
+        raise RuntimeError("First Trust: holdings table or date not found (page changed?)")
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(["Holdings as of", date.group(1)])
+    w.writerows([r for r in rows[rows.index(FT_COLS):] if len(r) == len(FT_COLS)])
+    return out.getvalue().encode()
+
+
+def parse_ftportfolios(data):
+    rows = list(csv.reader(io.StringIO(data.decode())))
+    out = []
+    for name, ident, cusip, qty, mv, weight in rows[2:]:
+        cusip = cusip or "-"
+        maturity = re.search(r"due (\d{2}/\d{2}/\d{4})", name, re.I)
+        coupon = re.search(r"([\d.]+)%", name)
+        if ident.startswith("$") or cusip == "-":
+            ac = "Cash"
+        else:  # bonds have no ticker; preferreds and shares do
+            ac = "Equity" if ident else "Fixed Income"
+        short = re.sub(r",?\s+(Convertible,|Series \w+,|[\d.]+%).*$", "", name)
+        out.append(line(short, ac, num(mv.replace("$", "")), num(weight.replace("%", "")), num(qty), cusip,
+                        us_isin(cusip), "USD", float(coupon.group(1)) if coupon else None,
+                        mdy(maturity.group(1)) if maturity else None))
+    return mdy(rows[0][1]), None, aggregate(out)
+
+
+NYSE_CLOSED = {  # weekday holidays, to date the Advent file: extend every year
+    "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18",
+    "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"}
+
+
+def previous_session(day):
+    d = dt.date.fromisoformat(day) - dt.timedelta(days=1)
+    while d.weekday() >= 5 or d.isoformat() in NYSE_CLOSED:
+        d -= dt.timedelta(days=1)
+    return d.isoformat()
+
+
+def parse_advent(data):
+    """Advent ETF holdings .csv. The file is dated the coming session and published before it opens:
+    its prices are the previous close, so it is stored under the previous session (as the other funds)."""
+    rows = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+    if not rows or "SecurityName" not in rows[0]:
+        raise RuntimeError("Advent: holdings table not found (URL changed?)")
+    out = []
+    for r in rows:
+        code, name = r["CUSIP"].strip(), r["SecurityName"].strip()
+        m = re.match(r"(.+?)\s+([\d.]+)%\s+(\d{2}/\d{2}/\d{4})$", name)
+        if r["MoneyMarketFlag"] == "Y":
+            ac = "Cash" if code.startswith("Cash") else "Money Market"
+        else:  # a bond's issue code has a letter (02079KAB1), a share's or preferred's is all digits
+            ac = "Fixed Income" if re.search(r"[A-Z]", code[6:8]) else "Equity"
+        cusip = code if re.fullmatch(r"[0-9A-Z]{9}", code) else "-"
+        out.append(line(m.group(1) if m else name, ac, num(r["MarketValue"]), num(r["Weightings"].replace("%", "")),
+                        num(r["Shares"]), cusip, us_isin(cusip), "USD",
+                        float(m.group(2)) if m else None, mdy(m.group(3)) if m else None))
+    return previous_session(mdy(rows[0]["Date"])), num(rows[0]["SharesOutstanding"]), aggregate(out)
+
+
+def parse_calamos(data):
+    """Calamos ETF holdings .csv: no coupon, maturity or price."""
+    rows = [r for r in csv.DictReader(io.StringIO(data.decode("utf-8-sig"))) if r.get("Weight %")]
+    if not rows:
+        raise RuntimeError("Calamos: holdings table not found (URL changed?)")
+    out = []
+    for r in rows:
+        name = re.sub(r"\s+", " ", r["Security Description"]).strip()
+        cusip, isin = r["CUSIP"].strip() or "-", r["ISIN"].strip() or "-"
+        if isin == "-":
+            ac = "Cash"
+        else:
+            ac = "Fixed Income" if re.search(r"[A-Z]", cusip[6:8]) else "Equity"
+        ccy = {"United States dollar": "USD"}.get(r["Local Currency"].strip(), r["Local Currency"].strip())
+        out.append(line(name, ac, num(r["Market Value Base (USD)"]), num(r["Weight %"]), num(r["Shares"]),
+                        cusip, isin, ccy))
+    return rows[0]["As of Date (YYYY-M-D)"].strip(), None, aggregate(out)
+
+
 def parse_dmy(s):
     s = (s or "").strip()
     try:
@@ -260,7 +431,70 @@ FUNDS = {
             price_note="Price = State Street price, % of par in the bond's currency · market values in USD",
             source="Data: © State Street Global Advisors. State Street only publishes the latest file: "
                    "history starts Dec 17, 2026. No sector data: countries are shown instead.")),
+    "CWB": dict(
+        parse=parse_ssga_us, latest=CWB_URL, dated=None,
+        db="cwb.db", report="cwb.html", raw="CWB_{d}.xlsx",
+        pack=lambda data: data, unpack=lambda data: data,
+        page=dict(
+            ticker="CWB", name="State Street SPDR Bloomberg Convertible Securities ETF",
+            about="CWB is a passive State Street ETF that tracks U.S. dollar convertible securities. Unlike ICVT it "
+                  "also holds convertible preferred shares (mandatory and perpetual).",
+            facts=[["Benchmark", "Bloomberg U.S. Convertible Liquid Bond Index"], ["Expense ratio", "0.40%"],
+                   ["Inception", "Apr 14, 2009"], ["Exchange", "NYSE Arca"], ["Distributions", "Monthly"]],
+            url="https://www.ssga.com/us/en/intermediary/etfs/state-street-spdr-bloomberg-convertible-securities-etf-cwb",
+            link="State Street fund page",
+            price_note="Price = market value / par × 100 for bonds (implied, % of par), market value / share for preferreds",
+            source="Data: © State Street Global Advisors. Only the latest file is published: history starts "
+                   "Dec 21, 2026. No sector or country in the file.")),
+    "FCVT": dict(
+        parse=parse_ftportfolios, latest=FCVT_URL, dated=None, prepare=ftportfolios_csv,
+        db="fcvt.db", report="fcvt.html", raw="FCVT_{d}.csv.gz",
+        pack=lambda data: gzip.compress(data, mtime=0), unpack=gzip.decompress,
+        page=dict(
+            ticker="FCVT", name="First Trust SSI Strategic Convertible Securities ETF",
+            about="FCVT is an actively managed U.S. ETF holding convertible bonds and convertible preferred shares, "
+                  "sub-advised by SSI. It has no index to replicate.",
+            facts=[["Management", "Active"], ["Reference index", "ICE BofA US Convertible Index"],
+                   ["Expense ratio", "0.95%"], ["Inception", "Nov 3, 2015"], ["Exchange", "Nasdaq"]],
+            url="https://www.ftportfolios.com/Retail/Etf/EtfSummary.aspx?Ticker=FCVT",
+            link="First Trust fund page",
+            price_note="Price = market value / par × 100 for bonds (implied, % of par), market value / share for preferreds",
+            source="Data: © First Trust. Only the latest list is published: history starts Dec 21, 2026. ISINs are "
+                   "derived from CUSIPs. No sector or country on the page.")),
+    "ACVT": dict(
+        parse=parse_advent, latest=ACVT_URL, dated=None,
+        db="acvt.db", report="acvt.html", raw="ACVT_{d}.csv.gz",
+        pack=lambda data: gzip.compress(data, mtime=0), unpack=gzip.decompress,
+        page=dict(
+            ticker="ACVT", name="Advent Convertible Bond ETF",
+            about="ACVT is an actively managed U.S. ETF run by Advent Capital Management, invested mainly in "
+                  "convertible bonds of U.S. companies.",
+            facts=[["Management", "Active"], ["Reference index", "ICE BofA Yield Alternative US Convertible Index", "(VYLD)"],
+                   ["Expense ratio", "0.65%"], ["Inception", "Apr 30, 2025"], ["Exchange", "NYSE Arca"]],
+            url="https://www.adventetf.com/", link="Advent fund page",
+            price_note="Price = market value / par × 100 for bonds (implied, % of par), market value / share for preferreds",
+            source="Data: © Advent Capital Management. Only the latest file is published: history starts "
+                   "Dec 22, 2026. The file is dated the coming session; it is shown at the previous close, "
+                   "whose prices it uses. No sector or country in the file.")),
+    "CVRT": dict(
+        parse=parse_calamos, latest=CVRT_URL, dated=None,
+        db="cvrt.db", report="cvrt.html", raw="CVRT_{d}.csv.gz",
+        pack=lambda data: gzip.compress(data, mtime=0), unpack=gzip.decompress,
+        page=dict(
+            ticker="CVRT", name="Calamos Convertible Equity Alternative ETF",
+            about="CVRT is an actively managed U.S. ETF run by Calamos that holds equity-sensitive convertible "
+                  "bonds and convertible preferred shares.",
+            facts=[["Management", "Active"], ["Reference index", "ICE BofA All US Convertibles Index", "(VXA0)"]],
+            url="https://www.calamos.com/funds/etf/", link="Calamos ETFs",
+            price_note="Price = market value / par × 100 for bonds (implied, % of par), market value / share for preferreds",
+            source="Data: © Calamos. Only the latest file is published: history starts Dec 21, 2026. "
+                   "No sector, country, coupon or maturity in the file.")),
 }
+
+
+def fetch(fund, url):
+    """Download a holdings file, reduced to the holdings table when the source is a web page."""
+    return FUNDS[fund].get("prepare", lambda data: data)(download(url))
 
 
 def connect(fund):
@@ -310,7 +544,7 @@ def cmd_fetch(args):
         sys.exit(f"{args.fund}: only the latest file is published")
     con = connect(args.fund)
     url = F["dated"].format(d=args.date) if args.date else F["latest"]
-    as_of, n, existed = store(con, args.fund, download(url))
+    as_of, n, existed = store(con, args.fund, fetch(args.fund, url))
     print(f"{args.fund} {as_of}: {n} lines {'(updated)' if existed else '(new)'}")
 
 
@@ -429,7 +663,7 @@ def build_data(con, fund):
                         w=[r2(s[i][2], 3) if i in s else None for i in rng]))
         if with_mv:  # par is in local currency: ship the USD market value
             out[-1]["m"] = [None if i not in s or s[i][3] is None else int(round(s[i][3])) for i in rng]
-    return dict(fund=FUNDS[fund]["page"], funds=[[k, f["report"]] for k, f in FUNDS.items()] + [["Compare", "compare.html"]],
+    return dict(fund=FUNDS[fund]["page"], funds=[[k, f["report"]] for k, f in FUNDS.items()] + [["Compare", "compare.html"], ["Funds (monthly)", "funds.html"]],
                 dates=dates, snaps=[snaps[d] for d in dates], lines=out, issuers=issuers,
                 first=all_dates[0], ndays=len(all_dates),
                 daily_from=next((d for d in dates if d >= (dt.date.fromisoformat(dates[-1]) - dt.timedelta(days=365)).isoformat()), dates[0]),
@@ -448,20 +682,23 @@ def cmd_report(args):
     print(f"Report: {out} ({len(data['dates'])} dates, {len(data['lines'])} lines)")
 
 
-COMPARE = ("ICVT", "GCVU")
-
-
 def build_compare():
-    """Both funds on the dates they have in common, with issuers matched across funds."""
-    cons = {f: connect(f) for f in COMPARE}
-    common = sorted(set.intersection(*[{r[0] for r in c.execute("SELECT as_of FROM snapshots")}
-                                       for c in cons.values()]))
-    dates = report_dates(common)
+    """All funds on the dates at least two of them have, with issuers matched across funds.
+    The page compares any two funds, on the dates both have."""
+    funds, cons, have = [], {}, {}
+    for f in FUNDS:
+        con = connect(f)
+        days = {r[0] for r in con.execute("SELECT as_of FROM snapshots")}
+        if days:
+            funds.append(f)
+            cons[f], have[f] = con, days
+    count = collections.Counter(d for days in have.values() for d in days)
+    dates = report_dates(sorted(d for d, k in count.items() if k >= 2))
     if not dates:
         return None
     idx = {d: i for i, d in enumerate(dates)}
     series, info, ids = {}, {}, {}
-    for fi, fund in enumerate(COMPARE):
+    for fi, fund in enumerate(funds):
         con = cons[fund]
         con.execute("CREATE TEMP TABLE IF NOT EXISTS rd(as_of TEXT PRIMARY KEY)")
         con.execute("DELETE FROM rd")
@@ -479,14 +716,15 @@ def build_compare():
                 t.add("#" + cusip[:6])
             if isin and len(isin) == 12:
                 t.add("@" + isin)
-    # display name across funds: ICVT's first (cleaner names), else GCVU's
+    # display name across funds: ICVT's first (cleaner names), else the other funds'
     iss_of, names = group_issuers(info, ids, {k: {i + (0 if info[k]["f"] == 0 else -len(dates)): v
                                                     for i, v in s_.items()} for k, s_ in series.items()})
-    # GCVU has no sectors: borrow the issuer's ICVT sector when it has one
-    iss_sector = {}
+    # only ICVT gives sectors, and CWB/FCVT give no country: borrow the issuer's when another fund has it
+    borrowed = {"sector": {}, "loc": {}}
     for k, x in info.items():
-        if x["f"] == 0 and x["sector"] and k in iss_of:
-            iss_sector.setdefault(iss_of[k], x["sector"])
+        for field, known in borrowed.items():
+            if x[field] and k in iss_of:
+                known.setdefault(iss_of[k], x[field])
     r2 = lambda x, n: None if x is None else round(x, n)
     lines = []
     for k, s_ in series.items():
@@ -494,21 +732,22 @@ def build_compare():
         lo, hi = min(s_), max(s_)
         rng = range(lo, hi + 1)
         lines.append(dict(f=x["f"], key=x["key"], name=clean_issuer_name(x["name"]), isin=x["isin"], ac=x["ac"],
-                          sector=x["sector"] or iss_sector.get(iss_of.get(k)) or "", loc=x["loc"], ccy=x["ccy"],
+                          sector=x["sector"] or borrowed["sector"].get(iss_of.get(k)) or "",
+                          loc=x["loc"] or borrowed["loc"].get(iss_of.get(k)) or "", ccy=x["ccy"],
                           coupon=x["coupon"], maturity=x["maturity"], iss=iss_of.get(k), s=lo,
                           p=[r2(s_[i][0], 3) if i in s_ else None for i in rng],
                           w=[r2(s_[i][2], 4) if i in s_ else None for i in rng],
                           m=[None if i not in s_ or s_[i][3] is None else int(round(s_[i][3])) for i in rng]))
-    pages = {f: FUNDS[f]["page"] for f in COMPARE}
     return dict(dates=dates, issuers=names, lines=lines,
-                funds=[dict(ticker=f, name=pages[f]["name"], report=FUNDS[f]["report"]) for f in COMPARE],
+                funds=[dict(ticker=f, name=FUNDS[f]["page"]["name"], report=FUNDS[f]["report"],
+                            has=[int(d in have[f]) for d in dates]) for f in funds],
                 generated=dt.datetime.now().isoformat(timespec="minutes"))
 
 
 def cmd_compare(args):
     data = build_compare()
     if not data:
-        sys.exit("compare: the funds have no date in common yet")
+        sys.exit("compare: no two funds have a date in common yet")
     tpl = (HERE / "compare_template.html").read_text(encoding="utf-8")
     out = HERE / "compare.html"
     out.write_text(tpl.replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":"))), encoding="utf-8")
@@ -518,7 +757,7 @@ def cmd_compare(args):
 def cmd_fetchraw(args):
     """Download the latest file into raw/ only (no database): used by the cloud backup job."""
     F = FUNDS[args.fund]
-    data = download(F["latest"])
+    data = fetch(args.fund, F["latest"])
     as_of, _, rows = F["parse"](data)
     if not as_of:
         raise RuntimeError("holdings date not found in the file")
@@ -578,7 +817,7 @@ def main():
     b.add_argument("--since", help="YYYY-MM-DD, e.g. 2015-06-01 for the full history"); b.set_defaults(fn=cmd_backfill)
     sp.add_parser("report", parents=[fp]).set_defaults(fn=cmd_report)
     sp.add_parser("daily", help="fetch + report, all funds, + comparison").set_defaults(fn=cmd_daily)
-    sp.add_parser("compare", help="generate compare.html (ICVT vs GCVU)").set_defaults(fn=cmd_compare)
+    sp.add_parser("compare", help="generate compare.html (any two funds)").set_defaults(fn=cmd_compare)
     sp.add_parser("fetchraw", parents=[fp], help="download the latest file into raw/ only").set_defaults(fn=cmd_fetchraw)
     sp.add_parser("sync", help="load raw/ files missing from the databases").set_defaults(fn=cmd_sync)
     sp.add_parser("rebuild", parents=[fp], help="rebuild the fund's database from raw/").set_defaults(fn=cmd_rebuild)
