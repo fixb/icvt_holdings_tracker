@@ -207,14 +207,13 @@ def lfde(t):
 
 def bantleon(t):
     o = ["r1m", "r3m", "r1y", "r3y", "r5y"]  # 3 and 5 years already annualised
-    two = lambda label: [f(x) for x in re.search(label + r" ([-\d,]+)%? ([-\d,]+)", t).groups()]
-    de, du = two("Delta"), two("Ø Duration")
-    k = "Rollende Renditen"
-    y = t[t.index("Jährlich"):]
-    p = perf(row(t, k, "Portfolio netto", 5), row(t, k, "Benchmark", 5), o)
-    p.update(ytd=pcts(one(r"Portfolio netto ([^\n]*)", y))[-1], b_ytd=pcts(one(r"Benchmark ([^\n]*)", y))[-1])
-    return dict(p, date=month_end(one(r"Factsheet \d+\. (\w+ 20\d\d)", t)), nav=opt(r"Anteilswert ([\d.,]+)", t),
-                aum_m=opt(r"Fondsvolumen ([\d,]+) Mio", t), aum_ccy="USD", delta=de[0], b_delta=de[1],
+    k, y = "Rolling returns", t[t.index("Overview of returns - Annual"):]
+    p = perf(row(t, k, "Net portfolio", 5), row(t, k, "Benchmark", 5), o)
+    p.update(ytd=pcts(one(r"Net portfolio ([^\n]*)", y))[-1], b_ytd=pcts(one(r"Benchmark ([^\n]*)", y))[-1])
+    two = lambda label: [f(x) for x in re.search(label + r" ([-\d.]+)%? ([-\d.]+)", t).groups()]
+    de, du = two(r"\bDelta"), two("Ø Duration")
+    return dict(p, date=month_end(one(r"Factsheet \d+ (\w+ 20\d\d)", t)), nav=opt(r"Net asset value ([\d.]+)", t),
+                aum_m=opt(r"Fund volume ([\d.]+) m USD", t), aum_ccy="USD", delta=de[0], b_delta=de[1],
                 duration=du[0], b_duration=du[1])
 
 
@@ -491,7 +490,14 @@ add("schroder_usd", "Schroder ISF Global Convertible Bond", "Global", "C", "USD"
 add("ubs_eur", "UBS Convert Global", "Global", "F-acc", "EUR", "hedged", "FTSE Global Convertible Vanilla Hedged EUR", "pdf", ubs, MIRROR.format("LU0949706013"), "LU0949706013", mirror=True)
 add("ubs_usd", "UBS Convert Global", "Global", "F-acc USD hedged", "USD", "hedged", "FTSE Global Convertible Vanilla Hedged USD", "pdf", ubs, MIRROR.format("LU1255922012"), "LU1255922012", mirror=True)
 add("ubam_eur", "UBAM Global Convertible Bond", "Global", "UC", "EUR", "hedged", "FTSE Global Hedged Convertible EUR", "pdf", ubam, MIRROR.format("LU0940718447"), "LU0940718447", mirror=True)
-add("bantleon_eur", "Bantleon Global Convertibles IG", "Global", "IMT", "EUR", "hedged", "FTSE Global Investment Grade Convertible (hedged)", "pdf", bantleon, MIRROR.format("LU0324197390"), "LU0324197390", mirror=True)
+BAN = "https://www.bantleon.com/fileadmin/Redaktion/Reports/{0}/DE/en/Factsheet_Monthly/{{YYYYMMDD}}_{0}_{1}_Factsheet_Monthly_DE_en.pdf"
+BAN_PAGE = "https://www.bantleon.com/en/retailfunds/institutional-investors/detailsite/"
+for _id, _fund, _share, _ccy, _isin, _code, _bench in (
+        ("bantleon_eur", "Bantleon Global Convertibles IG", "IMT", "EUR", "LU0324197390", "BGCIGIMTHEUR", "FTSE Global Investment Grade Convertible (hedged)"),
+        ("bantleon_usd", "Bantleon Global Convertibles IG", "IMT USD", "USD", "LU0324196665", "BGCIGIMT", "FTSE Global Investment Grade Convertible (hedged)"),
+        ("bantleon_gc_eur", "Bantleon Global Convertibles", "IMT", "EUR", "LU2320773794", "BGCIMTHEUR", "FTSE Global Convertible (hedged)"),
+        ("bantleon_gc_usd", "Bantleon Global Convertibles", "IXT", "USD", "LU2279743467", "BGCIXTHUSD", "FTSE Global Convertible (hedged)")):
+    add(_id, _fund, "Global", _share, _ccy, "hedged", _bench, "pdf", bantleon, BAN.format(_isin, _code), _isin, page=BAN_PAGE + _isin)
 add("zprc", "SPDR FTSE Global Convertible (ETF)", "Global", "ZPRC", "USD", "unhedged", "FTSE Qualified Global Convertible", "html",
     ssga(dict(start="Annualisiert Kumuliert", fund=r"Fonds nach Kosten \(netto\)", bench="Index FTSE Qualified Global Convertible Index",
               order=["r1m", "r3m", "ytd", "r1y", "r3y", "r5y"])),
@@ -640,6 +646,17 @@ def get_document(id):
                     return data
             except OSError:
                 pass
+        raise ValueError("no document for the last three months")
+    if "{YYYYMMDD}" in url:
+        for d in last_business_days():
+            end = (d.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+            for day in dict.fromkeys((end, d)):
+                try:
+                    data = download(url.replace("{YYYYMMDD}", day.strftime("%Y%m%d")))
+                    if data.startswith(b"%PDF"):
+                        return data
+                except OSError:
+                    pass
         raise ValueError("no document for the last three months")
     return download(url)
 
