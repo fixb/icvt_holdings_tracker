@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convertible ETF holdings tracker</title>
+<style>
+:root{--bg:#fbfbfa;--card:#fff;--ink:#1d1d1b;--mut:#6b6b66;--line:#e6e5e0;--up:#1a7f4b;--dn:#c0392b;--acc:#2f5d9e;--hl:#f3f2ee}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--ink:#ecebe6;--mut:#9a9992;--line:#33332f;--up:#4cc38a;--dn:#ef6f61;--acc:#7aa7e6;--hl:#262624}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:20px 28px 8px}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:15px;margin:0 0 10px}
+.sub{color:var(--mut);font-size:13px}
+.about{max-width:900px;margin:6px 0 10px;font-size:14px}
+.facts{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0 0 10px;padding:0;list-style:none;font-size:13px}
+.facts li span{color:var(--mut);margin-right:5px}
+.facts b{font-weight:600;font-variant-numeric:tabular-nums}
+a{color:var(--acc)}
+nav.funds{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+nav.funds a{padding:3px 10px;border:1px solid var(--line);border-radius:14px;text-decoration:none;font-size:13px;font-weight:600}
+nav.funds a.on{background:var(--acc);border-color:var(--acc);color:var(--card)}
+main{padding:8px 28px 40px;display:grid;gap:18px;min-width:0}
+.card{min-width:0;overflow-x:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.ctrl{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+select,input{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.kpi .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.kpi .l{color:var(--mut);font-size:12px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:18px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-size:12px;color:var(--mut);font-weight:600;cursor:pointer;user-select:none;position:sticky;top:0;background:var(--card)}
+td:first-child,th:first-child,td.l,th.l{text-align:left}
+td.nm{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+tbody tr:hover{background:var(--hl);cursor:pointer}
+.up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:9px;background:var(--hl);color:var(--mut)}
+.scroll{max-height:620px;overflow:auto}
+.empty{color:var(--mut);font-style:italic;padding:6px 0}
+#detail{display:none}
+#detail svg{width:100%;height:auto}
+.legend span{margin-right:14px;font-size:12px}
+.legend i{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px}
+#all td:first-child,#all th:first-child{position:sticky;left:0;background:var(--card);z-index:1;box-shadow:1px 0 0 var(--line)}
+#all th:first-child{z-index:2}
+#all tbody tr:hover td:first-child{background:var(--hl)}
+#iss tr.sub td{background:var(--hl);font-size:13px}
+#iss tr.sub td:first-child{padding-left:26px}
+#iss .tw{display:inline-block;width:12px;color:var(--mut)}
+/* iPad mini & portrait tablets */
+@media (max-width:900px){
+  header{padding:16px 16px 6px} main{padding:6px 16px 30px;gap:14px}
+  #all th:nth-child(2),#all td:nth-child(2),#all th:nth-child(3),#all td:nth-child(3),#all th:nth-child(4),#all td:nth-child(4),#all th:nth-child(9),#all td:nth-child(9),#all th:nth-child(13),#all td:nth-child(13){display:none}
+  td.nm{max-width:170px}
+  th,td{padding:5px 6px}
+  #iss th:nth-child(2),#iss td:nth-child(2),#iss th:nth-child(8),#iss td:nth-child(8){display:none}
+  .tag{display:block;width:max-content;margin-top:1px}
+}
+/* iPhone */
+@media (max-width:600px){
+  body{font-size:13px} h1{font-size:17px}
+  header{padding:12px 12px 4px} main{padding:4px 10px 24px;gap:10px}
+  .card{padding:12px}
+  th,td{padding:5px 4px}
+  select,input{font-size:16px}
+  .ctrl{gap:8px}
+  .kpi .v{font-size:17px}
+  #all th:nth-child(7),#all td:nth-child(7),#all th:nth-child(9),#all td:nth-child(9),#all th:nth-child(10),#all td:nth-child(10),#all th:nth-child(11),#all td:nth-child(11),#all th:nth-child(13),#all td:nth-child(13){display:none}
+  .grid2 th:nth-child(4),.grid2 td:nth-child(4){display:none}
+  td.nm{max-width:125px}
+  #iss th:nth-child(3),#iss td:nth-child(3),#iss th:nth-child(6),#iss td:nth-child(6),#iss th:nth-child(7),#iss td:nth-child(7){display:none}
+  .tag{display:block;width:max-content;margin-top:1px}
+  .scroll{max-height:70vh}
+}
+</style>
+</head>
+<body>
+<header>
+  <nav class="funds" id="funds"></nav>
+  <h1 id="h1"></h1>
+  <p class="about" id="about"></p>
+  <ul class="facts" id="facts"></ul>
+  <ul class="facts" id="live"></ul>
+  <div class="sub" id="meta"></div>
+</header>
+<main>
+  <section class="card ctrl">
+    <label>Date: <select id="dCur"></select></label>
+    <label>Compare to: <select id="dRef"></select></label>
+    <span class="sub" id="pnote"></span>
+  </section>
+
+  <section class="card kpis" id="kpis"></section>
+
+  <section class="grid2">
+    <div class="card"><h2>New positions</h2><div id="adds"></div></div>
+    <div class="card"><h2>Exited positions</h2><div id="exits"></div></div>
+    <div class="card"><h2>Par increased (buys)</h2><div id="buys"></div></div>
+    <div class="card"><h2>Par reduced (sells)</h2><div id="sells"></div></div>
+    <div class="card"><h2>Top price gainers</h2><div id="gain"></div></div>
+    <div class="card"><h2>Top price decliners</h2><div id="loss"></div></div>
+  </section>
+
+  <section class="card" id="mtdCard" style="display:none">
+    <h2 id="mT"></h2>
+    <div class="kpis" id="mK" style="margin-bottom:14px"></div>
+    <div class="grid2" style="margin-bottom:16px">
+      <div><h2>Top contributors</h2><div id="mUp"></div></div>
+      <div><h2>Top detractors</h2><div id="mDn"></div></div>
+    </div>
+    <div class="ctrl" style="margin-bottom:10px">
+      <h2 style="margin:0">All convertible bonds</h2>
+      <input id="qm" placeholder="Search (name, ISIN, sector)…" size="28">
+    </div>
+    <div class="scroll"><table id="mAll"></table></div>
+    <p class="sub">Performance = change in price plus the coupon paid during the month (estimated from the coupon rate and maturity date), from the previous month-end to the date selected at the top. Contribution = each day's weight × that day's performance, compounded over the month, in basis points of the fund (1 bp = 0.01%). The sum differs slightly from the fund's official return (cash, fees, valuation time). “since” / “until”: bond that entered or left the fund during the month.</p>
+  </section>
+
+  <section class="card">
+    <div class="ctrl" style="margin-bottom:10px">
+      <h2 style="margin:0">Exposure by issuer</h2>
+      <input id="qi" placeholder="Search issuer…" size="24">
+      <span class="sub" id="issK"></span>
+    </div>
+    <div class="scroll"><table id="iss"></table></div>
+  </section>
+
+  <section class="card" id="detail">
+    <h2 id="dTitle"></h2>
+    <div class="sub" id="dSub"></div>
+    <div class="legend" id="dLeg"></div>
+    <div id="dChart"></div>
+  </section>
+
+  <section class="card">
+    <div class="ctrl" style="margin-bottom:10px">
+      <h2 style="margin:0">All holdings</h2>
+      <input id="q" placeholder="Search (name, ISIN, sector, country)…" size="32">
+      <label><input type="checkbox" id="onlyFI" checked> Convertible bonds only</label>
+    </div>
+    <div class="scroll"><table id="all"></table></div>
+  </section>
+</main>
+<script>
+const D = {"fund":{"ticker":"ACVT","name":"Advent Convertible Bond ETF","about":"ACVT is an actively managed U.S. ETF run by Advent Capital Management, invested mainly in convertible bonds of U.S. companies.","facts":[["Management","Active"],["Reference index","ICE BofA Yield Alternative US Convertible Index","(VYLD)"],["Expense ratio","0.65%"],["Inception","Apr 30, 2025"],["Exchange","NYSE Arca"]],"url":"https://www.adventetf.com/","link":"Advent fund page","price_note":"Price = market value / par \u00d7 100 for bonds (implied, % of par), market value / share for preferreds","source":"Data: \u00a9 Advent Capital Management. Only the latest file is published: history starts Dec 22, 2026. The file is dated the coming session; it is shown at the previous close, whose prices it uses. No sector or country in the file."},"funds":[["ICVT","index.html"],["GCVU","gcvu.html"],["CWB","cwb.html"],["FCVT","fcvt.html"],["ACVT","acvt.html"],["CVRT","cvrt.html"],["Compare","compare.html"],["Funds (monthly)","funds.html"]],"dates":["2026-12-22","2026-12-23","2026-12-24"],"snaps":[{"shares":1640000.0,"n":64,"mv":44973152.12000001},{"shares":1640000.0,"n":64,"mv":44999219.900000006},{"shares":1660000.0,"n":64,"mv":45685776.48}],"lines":[{"key":"Cash & Other","name":"Cash & Other","sector":"","ac":"Cash","isin":"-","coupon":null,"maturity":null,"ytw":null,"loc":"","ccy":"USD","s":0,"iss":null,"p":[1.0,1.0,1.0],"q":[87436,85619,154006],"w":[0.19,0.19,0.34],"m":[87436,85619,154006]},{"key":"US00486HAB15","name":"ADTRAN Holdings Inc","sector":"","ac":"Fixed Income","isin":"US00486HAB15","coupon":3.75,"maturity":"2030-09-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":0,"p":[93.36,95.04,95.25],"q":[721000,721000,729000],"w":[1.5,1.52,1.52],"m":[673126,685238,694372]},{"key":"US008073AA60","name":"AeroVironment Inc","sector":"","ac":"Fixed Income","isin":"US008073AA60","coupon":0.0,"maturity":"2030-07-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":1,"p":[87.27,87.01,86.75],"q":[1229000,1229000,1244000],"w":[2.38,2.38,2.36],"m":[1072549,1069353,1079170]},{"key":"US00827BAD82","name":"Affirm Holdings Inc","sector":"","ac":"Fixed Income","isin":"US00827BAD82","coupon":0.75,"maturity":"2029-12-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":2,"p":[101.625,102.975,102.856],"q":[672000,672000,680000],"w":[1.52,1.54,1.53],"m":[682920,691992,699421]},{"key":"US00971TAN19","name":"Akamai Technologies Inc","sector":"","ac":"Fixed Income","isin":"US00971TAN19","coupon":1.125,"maturity":"2029-02-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":3,"p":[117.017,116.483,116.615],"q":[985000,985000,985000],"w":[2.56,2.55,2.51],"m":[1152620,1147358,1148654]},{"key":"US02079K4040","name":"Alphabet Inc","sector":"","ac":"Equity","isin":"US02079K4040","coupon":6.25,"maturity":"2029-05-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":4,"p":[43.4,43.29,43.74],"q":[25811,25811,26127],"w":[2.49,2.48,2.5],"m":[1120197,1117358,1142795]},{"key":"US02081GAD43","name":"Alphatec Holdings Inc","sector":"","ac":"Fixed Income","isin":"US02081GAD43","coupon":0.75,"maturity":"2030-03-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":5,"p":[89.99,90.49,90.71],"q":[627000,627000,634000],"w":[1.25,1.26,1.26],"m":[564237,567372,575101]},{"key":"US03209RAB96","name":"Amphastar Pharmaceuticals Inc","sector":"","ac":"Fixed Income","isin":"US03209RAB96","coupon":2.0,"maturity":"2029-03-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":6,"p":[95.2,95.12,95.113],"q":[572000,572000,579000],"w":[1.21,1.21,1.21],"m":[544544,544086,550707]},{"key":"US04271TAD28","name":"Array Technologies Inc","sector":"","ac":"Fixed Income","isin":"US04271TAD28","coupon":2.875,"maturity":"2031-07-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":7,"p":[88.167,88.698,88.842],"q":[485000,485000,490000],"w":[0.95,0.96,0.95],"m":[427609,430188,435324]},{"key":"US05464CAE12","name":"Axon Enterprise Inc","sector":"","ac":"Fixed Income","isin":"US05464CAE12","coupon":0.0,"maturity":"2031-09-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":8,"p":[100.38,99.45,101.1],"q":[730000,730000,738000],"w":[1.63,1.61,1.63],"m":[732774,725985,746118]},{"key":"US05605HAE09","name":"BWX Technologies Inc","sector":"","ac":"Fixed Income","isin":"US05605HAE09","coupon":0.0,"maturity":"2030-11-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":9,"p":[86.625,87.175,87.123],"q":[786000,786000,795000],"w":[1.51,1.52,1.52],"m":[680872,685196,692628]},{"key":"US0605056821","name":"Bank of America Corp","sector":"","ac":"Equity","isin":"US0605056821","coupon":0.0,"maturity":"2175-02-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":10,"p":[1135.31,1130.87,1135.0],"q":[1191,1191,1205],"w":[3.01,2.99,2.99],"m":[1352154,1346866,1367675]},{"key":"US06744EDH71","name":"Barclays Bank PLC","sector":"","ac":"Fixed Income","isin":"US06744EDH71","coupon":1.0,"maturity":"2029-02-16","ytw":null,"loc":"","ccy":"USD","s":0,"iss":11,"p":[105.575,105.375,105.375],"q":[1734000,1734000,1755000],"w":[4.07,4.06,4.05],"m":[1830670,1827202,1849331]},{"key":"US090043AF78","name":"BILL Holdings Inc","sector":"","ac":"Fixed Income","isin":"US090043AF78","coupon":0.0,"maturity":"2030-04-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":12,"p":[96.325,96.325,96.325],"q":[739000,739000,748000],"w":[1.58,1.58,1.58],"m":[711842,711842,720511]},{"key":"US15102KAB61","name":"Celcuity Inc","sector":"","ac":"Fixed Income","isin":"US15102KAB61","coupon":0.25,"maturity":"2032-08-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":13,"p":[83.69,84.2,84.27],"q":[517000,517000,523000],"w":[0.96,0.97,0.96],"m":[432677,435314,440731]},{"key":"US15643UAG94","name":"Centrus Energy Corp","sector":"","ac":"Fixed Income","isin":"US15643UAG94","coupon":0.0,"maturity":"2032-08-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":14,"p":[58.425,58.875,58.97],"q":[391000,391000,395000],"w":[0.51,0.51,0.51],"m":[228442,230201,232931]},{"key":"US19240QAA04","name":"Cogent Biosciences Inc","sector":"","ac":"Fixed Income","isin":"US19240QAA04","coupon":1.625,"maturity":"2031-11-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":15,"p":[96.1,96.6,96.789],"q":[470000,470000,475000],"w":[1.0,1.01,1.01],"m":[451670,454020,459747]},{"key":"US19260QAK31","name":"Coinbase Global Inc","sector":"","ac":"Fixed Income","isin":"US19260QAK31","coupon":0.0,"maturity":"2032-10-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":16,"p":[63.435,63.805,64.285],"q":[1983000,1983000,2007000],"w":[2.8,2.81,2.82],"m":[1257919,1265253,1290200]},{"key":"US194014AB28","name":"Enovis Corp","sector":"","ac":"Fixed Income","isin":"US194014AB28","coupon":3.875,"maturity":"2028-10-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":17,"p":[100.075,100.375,100.359],"q":[620000,620000,627000],"w":[1.38,1.38,1.38],"m":[620465,622325,629251]},{"key":"US218939AC00","name":"CorMedix Inc","sector":"","ac":"Fixed Income","isin":"US218939AC00","coupon":4.0,"maturity":"2030-08-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":18,"p":[92.1,92.85,92.85],"q":[458000,458000,458000],"w":[0.94,0.94,0.93],"m":[421818,425253,425253]},{"key":"US252131AM94","name":"Dexcom Inc","sector":"","ac":"Fixed Income","isin":"US252131AM94","coupon":0.375,"maturity":"2028-05-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":19,"p":[94.525,94.475,94.567],"q":[685000,685000,693000],"w":[1.44,1.44,1.43],"m":[647496,647154,655351]},{"key":"US25809KAB17","name":"DoorDash Inc","sector":"","ac":"Fixed Income","isin":"US25809KAB17","coupon":0.0,"maturity":"2030-05-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":20,"p":[93.725,93.675,94.457],"q":[1679000,1679000,1699000],"w":[3.5,3.5,3.51],"m":[1573643,1572803,1604821]},{"key":"US26142RAB06","name":"DraftKings Holdings Inc","sector":"","ac":"Fixed Income","isin":"US26142RAB06","coupon":0.0,"maturity":"2028-03-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":21,"p":[92.32,92.32,92.32],"q":[934000,934000,945000],"w":[1.92,1.92,1.91],"m":[862269,862269,872424]},{"key":"US29355AAK34","name":"Enphase Energy Inc","sector":"","ac":"Fixed Income","isin":"US29355AAK34","coupon":0.0,"maturity":"2028-03-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":22,"p":[92.125,92.125,92.125],"q":[954000,954000,965000],"w":[1.95,1.95,1.95],"m":[878872,878872,889006]},{"key":"US29786AAL08","name":"Etsy Inc","sector":"","ac":"Fixed Income","isin":"US29786AAL08","coupon":0.125,"maturity":"2027-09-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":23,"p":[96.38,96.38,96.38],"q":[475000,475000,480000],"w":[1.02,1.02,1.01],"m":[457805,457805,462624]},{"key":"US298736AN95","name":"Euronet Worldwide Inc","sector":"","ac":"Fixed Income","isin":"US298736AN95","coupon":0.625,"maturity":"2030-10-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":24,"p":[88.5,88.375,88.891],"q":[522000,522000,528000],"w":[1.03,1.03,1.03],"m":[461970,461318,469342]},{"key":"US30303M2017","name":"Meta Platforms Inc","sector":"","ac":"Equity","isin":"US30303M2017","coupon":6.5,"maturity":"2029-08-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":25,"p":[57.45,57.27,57.72],"q":[17272,17272,17483],"w":[2.21,2.2,2.21],"m":[992276,989167,1009119]},{"key":"US31846V3362","name":"First American Government Obligations Fund 12/01/2031","sector":"","ac":"Money Market","isin":"US31846V3362","coupon":null,"maturity":null,"ytw":null,"loc":"","ccy":"USD","s":0,"iss":null,"p":[1.0,1.0,1.0],"q":[304895,304895,304895],"w":[0.68,0.68,0.67],"m":[304895,304895,304895]},{"key":"US338307AF80","name":"Five9 Inc","sector":"","ac":"Fixed Income","isin":"US338307AF80","coupon":1.0,"maturity":"2029-03-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":26,"p":[91.7,91.55,91.735],"q":[468000,468000,473000],"w":[0.95,0.95,0.95],"m":[429156,428454,433907]},{"key":"US36467WAE93","name":"GameStop Corp","sector":"","ac":"Fixed Income","isin":"US36467WAE93","coupon":0.0,"maturity":"2030-04-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":27,"p":[101.11,102.55,103.92],"q":[551000,551000,557000],"w":[1.24,1.26,1.27],"m":[557116,565050,578835]},{"key":"US37940XAU63","name":"Global Payments Inc","sector":"","ac":"Fixed Income","isin":"US37940XAU63","coupon":1.5,"maturity":"2031-03-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":28,"p":[91.25,91.35,91.722],"q":[788000,788000,797000],"w":[1.6,1.6,1.6],"m":[719050,719838,731027]},{"key":"US40171VAC46","name":"Guidewire Software Inc","sector":"","ac":"Fixed Income","isin":"US40171VAC46","coupon":1.25,"maturity":"2029-11-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":29,"p":[95.5,95.55,96.216],"q":[682000,682000,690000],"w":[1.45,1.45,1.45],"m":[651310,651651,663888]},{"key":"US450056AB23","name":"IRhythm Holdings Inc","sector":"","ac":"Fixed Income","isin":"US450056AB23","coupon":1.5,"maturity":"2029-09-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":30,"p":[108.6,109.2,109.839],"q":[900000,900000,900000],"w":[2.17,2.18,2.16],"m":[977400,982800,988552]},{"key":"US462222AH39","name":"Ionis Pharmaceuticals Inc","sector":"","ac":"Fixed Income","isin":"US462222AH39","coupon":0.0,"maturity":"2030-12-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":31,"p":[77.105,77.065,77.195],"q":[582000,582000,589000],"w":[1.0,1.0,1.0],"m":[448751,448518,454679]},{"key":"US465741AQ90","name":"ITRON INC","sector":"","ac":"Fixed Income","isin":"US465741AQ90","coupon":1.375,"maturity":"2030-07-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":32,"p":[101.3,101.75,101.664],"q":[465000,465000,470000],"w":[1.05,1.05,1.05],"m":[471045,473138,477823]},{"key":"US532206AC34","name":"Life360 Inc","sector":"","ac":"Fixed Income","isin":"US532206AC34","coupon":0.0,"maturity":"2030-06-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":33,"p":[89.725,89.575,90.355],"q":[485000,485000,490000],"w":[0.97,0.97,0.97],"m":[435166,434439,442741]},{"key":"US55087PAD69","name":"Lyft Inc","sector":"","ac":"Fixed Income","isin":"US55087PAD69","coupon":0.625,"maturity":"2029-03-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":34,"p":[103.185,103.285,104.755],"q":[626000,626000,633000],"w":[1.44,1.44,1.45],"m":[645938,646564,663100]},{"key":"US59001ABF84","name":"Meritage Homes Corp","sector":"","ac":"Fixed Income","isin":"US59001ABF84","coupon":1.75,"maturity":"2028-05-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":35,"p":[94.9,94.85,94.912],"q":[672000,672000,680000],"w":[1.42,1.42,1.41],"m":[637728,637392,645403]},{"key":"US594972AL50","name":"Strategy Inc","sector":"","ac":"Fixed Income","isin":"US594972AL50","coupon":0.875,"maturity":"2031-03-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":36,"p":[86.1,86.1,87.166],"q":[627000,627000,634000],"w":[1.2,1.2,1.21],"m":[539847,539847,552634]},{"key":"US595017BG84","name":"Microchip Technology Inc","sector":"","ac":"Fixed Income","isin":"US595017BG84","coupon":0.75,"maturity":"2030-06-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":37,"p":[99.45,99.55,99.756],"q":[900000,900000,911000],"w":[1.99,1.99,1.99],"m":[895050,895950,908773]},{"key":"US62886HBX89","name":"NCL Corp Ltd","sector":"","ac":"Fixed Income","isin":"US62886HBX89","coupon":0.75,"maturity":"2030-09-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":38,"p":[90.25,90.35,90.303],"q":[1082000,1082000,1095000],"w":[2.17,2.17,2.16],"m":[976505,977587,988822]},{"key":"US665531AJ80","name":"Northern Oil & Gas Inc","sector":"","ac":"Fixed Income","isin":"US665531AJ80","coupon":3.625,"maturity":"2029-04-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":39,"p":[96.15,96.15,96.702],"q":[921000,921000,932000],"w":[1.97,1.97,1.97],"m":[885542,885542,901261]},{"key":"US67059NAK46","name":"Nutanix Inc","sector":"","ac":"Fixed Income","isin":"US67059NAK46","coupon":0.5,"maturity":"2029-12-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":40,"p":[94.91,95.22,95.13],"q":[1194000,1194000,1208000],"w":[2.52,2.53,2.52],"m":[1133226,1136927,1149171]},{"key":"US68213NAF69","name":"Omnicell Inc","sector":"","ac":"Fixed Income","isin":"US68213NAF69","coupon":1.0,"maturity":"2029-12-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":41,"p":[95.625,94.625,95.063],"q":[678000,678000,686000],"w":[1.44,1.43,1.43],"m":[648338,641558,652130]},{"key":"US682189AU93","name":"ON Semiconductor Corp","sector":"","ac":"Fixed Income","isin":"US682189AU93","coupon":0.5,"maturity":"2029-03-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":42,"p":[100.835,101.5,101.252],"q":[862000,862000,872000],"w":[1.93,1.94,1.93],"m":[869196,874930,882917]},{"key":"US70202LAD47","name":"Parsons Corp","sector":"","ac":"Fixed Income","isin":"US70202LAD47","coupon":2.625,"maturity":"2029-03-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":43,"p":[98.614,98.091,98.384],"q":[639000,639000,646000],"w":[1.4,1.39,1.39],"m":[630141,626800,635560]},{"key":"US737446AT14","name":"Post Holdings Inc","sector":"","ac":"Fixed Income","isin":"US737446AT14","coupon":2.5,"maturity":"2027-08-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":44,"p":[98.65,98.6,99.043],"q":[680000,680000,688000],"w":[1.49,1.49,1.49],"m":[670820,670480,681414]},{"key":"US743312AD29","name":"Progress Software Corp","sector":"","ac":"Fixed Income","isin":"US743312AD29","coupon":3.5,"maturity":"2030-03-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":45,"p":[91.575,91.025,91.728],"q":[695000,695000,703000],"w":[1.42,1.41,1.41],"m":[636446,632624,644845]},{"key":"US76954AAB98","name":"Rivian Automotive Inc","sector":"","ac":"Fixed Income","isin":"US76954AAB98","coupon":4.625,"maturity":"2029-03-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":46,"p":[104.163,104.013,104.398],"q":[987000,987000,999000],"w":[2.29,2.28,2.28],"m":[1028084,1026603,1042932]},{"key":"US82982TAA43","name":"SiTime Corp","sector":"","ac":"Fixed Income","isin":"US82982TAA43","coupon":0.0,"maturity":"2031-06-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":47,"p":[89.25,89.0,88.03],"q":[780000,780000,789000],"w":[1.55,1.54,1.52],"m":[696150,694200,694556]},{"key":"US83304AAK25","name":"Snap Inc","sector":"","ac":"Fixed Income","isin":"US83304AAK25","coupon":0.5,"maturity":"2030-05-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":48,"p":[81.435,81.325,81.345],"q":[1096000,1096000,1109000],"w":[1.98,1.98,1.97],"m":[892529,891322,902116]},{"key":"US842587ED56","name":"Southern Co/The","sector":"","ac":"Fixed Income","isin":"US842587ED56","coupon":3.25,"maturity":"2028-06-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":49,"p":[97.986,98.605,98.775],"q":[919000,919000,930000],"w":[2.0,2.01,2.01],"m":[900489,906180,918608]},{"key":"US86800UAB08","name":"Super Micro Computer Inc","sector":"","ac":"Fixed Income","isin":"US86800UAB08","coupon":3.5,"maturity":"2029-03-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":50,"p":[86.05,86.8,87.103],"q":[493000,493000,499000],"w":[0.94,0.95,0.95],"m":[424226,427924,434644]},{"key":"US875372AD67","name":"Tandem Diabetes Care Inc","sector":"","ac":"Fixed Income","isin":"US875372AD67","coupon":1.5,"maturity":"2029-03-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":51,"p":[96.938,97.563,97.51],"q":[339000,339000,343000],"w":[0.73,0.73,0.73],"m":[328618,330737,334461]},{"key":"US88023BAE39","name":"Tempus AI Inc","sector":"","ac":"Fixed Income","isin":"US88023BAE39","coupon":0.75,"maturity":"2030-07-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":52,"p":[114.625,113.375,112.623],"q":[420000,420000,420000],"w":[1.07,1.06,1.04],"m":[481425,476175,473015]},{"key":"US90353TAM27","name":"Uber Technologies Inc","sector":"","ac":"Fixed Income","isin":"US90353TAM27","coupon":0.875,"maturity":"2028-12-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":53,"p":[107.395,107.595,107.895],"q":[425000,425000,430000],"w":[1.01,1.02,1.02],"m":[456429,457279,463948]},{"key":"US90353TAS96","name":"Uber Technologies Inc","sector":"","ac":"Fixed Income","isin":"US90353TAS96","coupon":0.0,"maturity":"2028-05-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":53,"p":[95.25,94.85,95.044],"q":[469000,469000,474000],"w":[0.99,0.99,0.99],"m":[446722,444846,450508]},{"key":"US91680MAD92","name":"Upstart Holdings Inc","sector":"","ac":"Fixed Income","isin":"US91680MAD92","coupon":2.0,"maturity":"2029-10-01","ytw":null,"loc":"","ccy":"USD","s":0,"iss":54,"p":[86.9,86.94,87.08],"q":[507000,507000,513000],"w":[0.98,0.98,0.98],"m":[440585,440786,446720]},{"key":"US92686JAA43","name":"Viking Therapeutics Inc","sector":"","ac":"Fixed Income","isin":"US92686JAA43","coupon":2.0,"maturity":"2032-10-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":55,"p":[89.506,90.517,91.344],"q":[521000,521000,527000],"w":[1.04,1.05,1.05],"m":[466327,471592,481384]},{"key":"US9497468044","name":"Wells Fargo & Co","sector":"","ac":"Equity","isin":"US9497468044","coupon":7.5,"maturity":"2175-12-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":56,"p":[1033.98,1025.0,1025.0],"q":[1312,1312,1328],"w":[3.02,2.99,2.98],"m":[1356582,1344800,1361200]},{"key":"US974637AF75","name":"Winnebago Industries Inc","sector":"","ac":"Fixed Income","isin":"US974637AF75","coupon":3.25,"maturity":"2030-01-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":57,"p":[85.75,85.75,86.379],"q":[459000,459000,464000],"w":[0.88,0.87,0.88],"m":[393592,393592,400798]},{"key":"US98139AAD72","name":"Workiva Inc","sector":"","ac":"Fixed Income","isin":"US98139AAD72","coupon":1.25,"maturity":"2028-08-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":58,"p":[94.075,93.875,94.192],"q":[465000,465000,470000],"w":[0.97,0.97,0.97],"m":[437449,436519,442700]},{"key":"US98978VAZ67","name":"Zoetis Inc","sector":"","ac":"Fixed Income","isin":"US98978VAZ67","coupon":0.25,"maturity":"2029-06-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":59,"p":[91.336,91.582,91.606],"q":[749000,749000,758000],"w":[1.52,1.52,1.52],"m":[684106,685945,694371]},{"key":"US98980GAD43","name":"Zscaler Inc","sector":"","ac":"Fixed Income","isin":"US98980GAD43","coupon":0.0,"maturity":"2028-07-15","ytw":null,"loc":"","ccy":"USD","s":0,"iss":60,"p":[101.4,101.85,102.16],"q":[450000,450000,455000],"w":[1.01,1.02,1.02],"m":[456300,458325,464826]}],"issuers":["ADTRAN Holdings Inc","AeroVironment Inc","Affirm Holdings Inc","Akamai Technologies Inc","Alphabet Inc","Alphatec Holdings Inc","Amphastar Pharmaceuticals Inc","Array Technologies Inc","Axon Enterprise Inc","BWX Technologies Inc","Bank of America Corp","Barclays Bank PLC","BILL Holdings Inc","Celcuity Inc","Centrus Energy Corp","Cogent Biosciences Inc","Coinbase Global Inc","Enovis Corp","CorMedix Inc","Dexcom Inc","DoorDash Inc","DraftKings Holdings Inc","Enphase Energy Inc","Etsy Inc","Euronet Worldwide Inc","Meta Platforms Inc","Five9 Inc","GameStop Corp","Global Payments Inc","Guidewire Software Inc","IRhythm Holdings Inc","Ionis Pharmaceuticals Inc","ITRON INC","Life360 Inc","Lyft Inc","Meritage Homes Corp","Strategy Inc","Microchip Technology Inc","NCL Corp Ltd","Northern Oil & Gas Inc","Nutanix Inc","Omnicell Inc","ON Semiconductor Corp","Parsons Corp","Post Holdings Inc","Progress Software Corp","Rivian Automotive Inc","SiTime Corp","Snap Inc","Southern Co/The","Super Micro Computer Inc","Tandem Diabetes Care Inc","Tempus AI Inc","Uber Technologies Inc","Upstart Holdings Inc","Viking Therapeutics Inc","Wells Fargo & Co","Winnebago Industries Inc","Workiva Inc","Zoetis Inc","Zscaler Inc"],"first":"2026-12-22","ndays":3,"daily_from":"2026-12-22","generated":"2026-12-25T13:00"};
+const $ = s => document.querySelector(s);
+const fmtN = (x, d=2) => x==null ? '–' : x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmtM = x => x==null ? '–' : Math.abs(x)<1e6 ? Math.round(x/1e3).toLocaleString('en-US')+'K' : (x/1e6).toLocaleString('en-US',{maximumFractionDigits:1})+'M';
+const pct = (a,b) => (a==null||b==null||b===0) ? null : (a/b-1)*100;
+const sgn = (x, d=2, suf='%') => x==null ? '<span class="mut">–</span>' : `<span class="${x>0?'up':x<0?'dn':''}">${x>0?'+':''}${fmtN(x,d)}${suf}</span>`;
+const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmtD = d => new Date(d+'T12:00').toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'});
+// h[i] = [price, par, weight, mv]
+const P=0, PAR=1, W=2, MV=3;
+const n = D.dates.length;
+const T = D.dates.map(d => Date.parse(d+'T12:00Z'));
+// expand the compact series into h[i] = [price, par, weight, mv]
+D.lines.forEach(x => {
+  const h = new Array(n).fill(null);
+  for (let j=0; j<x.p.length; j++){
+    const p=x.p[j], q=x.q[j], w=x.w[j];
+    if (p==null && q==null && w==null) continue;
+    h[x.s+j] = [p, q, w, x.m ? x.m[j] : (p!=null && q!=null) ? p*q/(x.ac==='Fixed Income'?100:1) : null];
+  }
+  x.h = h;
+});
+
+// fund header
+const F = D.fund;
+document.title = `${F.ticker} – holdings tracker`;
+$('#h1').textContent = `${F.name} (${F.ticker}) – holdings tracker`;
+$('#about').textContent = F.about;
+$('#facts').innerHTML = F.facts.map(([l,v,x]) => `<li><span>${esc(l)}</span><b>${esc(v)}</b>${x?' '+esc(x):''}</li>`).join('')
+  + `<li><a href="${esc(F.url)}" target="_blank" rel="noopener">${esc(F.link)} ↗</a></li>`;
+$('#funds').innerHTML = D.funds.map(([t,href]) => `<a href="${esc(href)}" class="${t===F.ticker?'on':''}">${esc(t)}</a>`).join('');
+$('#pnote').textContent = F.price_note;
+// no sector data (GCVU): show the country instead
+const HAS_SEC = D.lines.some(x => x.sector);
+const HAS_LOC = D.lines.some(x => x.loc);
+const SEC = HAS_SEC ? 'Sector' : 'Country';
+if (!HAS_SEC) D.lines.forEach(x => { x.sector = x.loc; });
+const MULTI_CCY = new Set(D.lines.filter(x=>x.ac==='Fixed Income').map(x=>x.ccy)).size > 1;
+const tag = x => `<span class="tag">${esc(x.coupon??'')}% ${esc((x.maturity||'').slice(0,4))}${MULTI_CCY && x.ccy && x.ccy!=='USD' ? ' · '+esc(x.ccy) : ''}</span>`;
+
+// issuers: g.h[i] = [weight, mv, number of lines]
+const ISS = D.issuers.map((name,id) => ({id, name, lines:[], h:new Array(n).fill(null)}));
+D.lines.forEach(x => { if (x.iss!=null) ISS[x.iss].lines.push(x); });
+ISS.forEach(g => {
+  for (let i=0;i<n;i++){
+    let w=0, mv=0, k=0;
+    for (const x of g.lines) if (x.h[i]){ w+=x.h[i][W]||0; mv+=x.h[i][MV]||0; k++; }
+    if (k) g.h[i] = [w, mv, k];
+  }
+});
+const openIss = new Set();
+
+{ // fund snapshot on the latest date
+  const s = D.snaps[n-1], k = n-1;
+  const held = ISS.filter(g => g.h[k]).length;
+  const sec = {}; D.lines.forEach(x => { if (x.h[k] && x.ac==='Fixed Income') sec[x.sector] = (sec[x.sector]||0) + (x.h[k][W]||0); });
+  const top3 = Object.entries(sec).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([n,w])=>`${esc(n)} ${Math.round(w)}%`).join(', ');
+  const cc = {}; D.lines.forEach(x => { if (x.h[k] && x.ac==='Fixed Income') cc[x.ccy] = (cc[x.ccy]||0) + (x.h[k][W]||0); });
+  const topCcy = Object.entries(cc).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([n,w])=>`${esc(n)} ${Math.round(w)}%`).join(', ');
+  const cash = D.lines.filter(x => (x.ac==='Cash'||x.ac==='Money Market') && x.h[k]).reduce((a,x)=>a+(x.h[k][W]||0),0);
+  $('#live').innerHTML = [
+    ['Net assets', '$'+fmtM(s.mv)], ...(s.shares ? [['NAV / share ≈', '$'+fmtN(s.mv/s.shares)], ['Shares outstanding', fmtM(s.shares)]] : []),
+    ['Holdings', s.n], ['Issuers', held], ['Cash', fmtN(cash,1)+'%'], ...(HAS_SEC || HAS_LOC ? [[HAS_SEC?'Top sectors':'Top countries', top3]] : []),
+    ...(MULTI_CCY ? [['Top currencies', topCcy]] : []), ['As of', fmtD(D.dates[k])],
+  ].map(([l,v]) => `<li><span>${l}</span><b>${v}</b></li>`).join('');
+}
+
+function fill(sel, def){
+  sel.innerHTML = D.dates.map((d,i)=>`<option value="${i}">${fmtD(d)}</option>`).reverse().join('');
+  sel.value = def;
+}
+fill($('#dCur'), n-1); fill($('#dRef'), Math.max(0,n-2));
+$('#meta').textContent = `${F.source} · ${D.ndays} days in database since ${fmtD(D.first)} · shown: daily from ${fmtD(D.daily_from)}, month-end before · latest ${fmtD(D.dates[n-1])} · report generated ${D.generated.replace('T',' ')}`;
+
+function lookbackIdx(c, days){
+  const t = new Date(D.dates[c]); t.setDate(t.getDate()-days);
+  let k = null; for (let i=0;i<=c;i++) if (new Date(D.dates[i])<=t) k=i;
+  return k;
+}
+
+function render(){
+  const c = +$('#dCur').value, r = +$('#dRef').value;
+  const sc = D.snaps[c], sr = D.snaps[r];
+  $('#kpis').innerHTML = [
+    ['Holdings', sc.n, sc.n - sr.n, 0, ''],
+    ['Total assets (USD)', fmtM(sc.mv), pct(sc.mv, sr.mv), 2, '%'],
+    ...(sc.shares ? [['Shares outstanding', fmtM(sc.shares), pct(sc.shares, sr.shares), 2, '%']] : []),
+  ].map(([l,v,dv,dd,suf]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="sub">${sgn(dv,dd,suf)} vs ${fmtD(D.dates[r])}</div></div>`).join('');
+
+  const L = D.lines.filter(x => x.ac !== 'Cash' && x.ac !== 'Money Market');
+  const adds = L.filter(x => x.h[c] && !x.h[r]).sort((a,b)=>(b.h[c][MV]||0)-(a.h[c][MV]||0));
+  const exits = L.filter(x => !x.h[c] && x.h[r]).sort((a,b)=>(b.h[r][MV]||0)-(a.h[r][MV]||0));
+  const both = L.filter(x => x.h[c] && x.h[r]);
+  const parCh = both.map(x => ({x, d: x.h[c][PAR]-x.h[r][PAR], p: pct(x.h[c][PAR], x.h[r][PAR])}))
+                    .filter(o => o.p!=null && Math.abs(o.p) > 0.5);
+  // rank by traded amount in USD: Δpar × (market value / par)
+  const usd = o => { const h=o.x.h[c]; return o.d * (h[MV]!=null && h[PAR] ? h[MV]/h[PAR] : (h[P]||100)/100); };
+  const buys = parCh.filter(o=>o.d>0).sort((a,b)=>usd(b)-usd(a));
+  const sells = parCh.filter(o=>o.d<0).sort((a,b)=>usd(a)-usd(b));
+  const mv = both.filter(x=>x.ac==='Fixed Income').map(x => ({x, p: pct(x.h[c][P], x.h[r][P])})).filter(o=>o.p!=null);
+
+  const lst = (arr, cols, head) => arr.length ? `<table><thead><tr>${head.map((h,i)=>`<th class="${i?'':'l'}">${h}</th>`).join('')}</tr></thead><tbody>${arr.slice(0,15).map(cols).join('')}</tbody></table>${arr.length>15?`<div class="sub">+ ${arr.length-15} more</div>`:''}` : '<div class="empty">None</div>';
+  const nm = x => `<td class="nm" data-k="${esc(x.key)}" title="${esc(x.name)}">${esc(x.name)} ${tag(x)}</td>`;
+  $('#adds').innerHTML = lst(adds, x=>`<tr data-k="${esc(x.key)}">${nm(x)}<td>${fmtN(x.h[c][P])}</td><td>${fmtM(x.h[c][PAR])}</td><td>${fmtN(x.h[c][W])}%</td></tr>`, ['Name','Price','Par','Weight']);
+  $('#exits').innerHTML = lst(exits, x=>`<tr data-k="${esc(x.key)}">${nm(x)}<td>${fmtN(x.h[r][P])}</td><td>${fmtM(x.h[r][PAR])}</td><td>${fmtN(x.h[r][W])}%</td></tr>`, ['Name','Last price','Par','Weight']);
+  const pc = o=>`<tr data-k="${esc(o.x.key)}">${nm(o.x)}<td>${fmtM(o.x.h[r][PAR])} → ${fmtM(o.x.h[c][PAR])}</td><td>${sgn(o.p,1)}</td><td>${fmtN(o.x.h[c][W])}%</td></tr>`;
+  $('#buys').innerHTML = lst(buys, pc, ['Name','Par','Δ','Weight']);
+  $('#sells').innerHTML = lst(sells, pc, ['Name','Par','Δ','Weight']);
+  const mc = o=>`<tr data-k="${esc(o.x.key)}">${nm(o.x)}<td>${fmtN(o.x.h[r][P])} → ${fmtN(o.x.h[c][P])}</td><td>${sgn(o.p)}</td><td>${fmtN(o.x.h[c][W])}%</td></tr>`;
+  $('#gain').innerHTML = lst(mv.filter(o=>o.p>0).sort((a,b)=>b.p-a.p), mc, ['Name','Price','Δ price','Weight']);
+  $('#loss').innerHTML = lst(mv.filter(o=>o.p<0).sort((a,b)=>a.p-b.p), mc, ['Name','Price','Δ price','Weight']);
+  renderMtd();
+  renderAll();
+  renderIss();
+}
+
+let isKey = 'w', isDir = -1;
+function renderIss(){
+  const c = +$('#dCur').value, r = +$('#dRef').value;
+  const q = $('#qi').value.trim().toLowerCase();
+  const cur = ISS.filter(g => g.h[c]);
+  const top = cur.map(g=>g.h[c][0]).sort((a,b)=>b-a);
+  const sum = k => top.slice(0,k).reduce((a,b)=>a+b,0);
+  $('#issK').innerHTML = `${cur.length} issuers · top 10: ${fmtN(sum(10),1)}% · top 25: ${fmtN(sum(25),1)}% · largest: ${fmtN(top[0]||0,2)}%`;
+  const exitedIss = ISS.filter(g => !g.h[c] && g.h[r]);
+  let rows = cur.concat(exitedIss).filter(g => !q || g.name.toLowerCase().includes(q)).map(g => {
+    const hc=g.h[c], hr=g.h[r];
+    const big = g.lines.filter(x=>x.h[c]||x.h[r]).sort((a,b)=>((b.h[c]||b.h[r])[W]||0)-((a.h[c]||a.h[r])[W]||0))[0];
+    return {g, name:g.name, sector:big?big.sector:'', k:hc?hc[2]:0, w:hc?hc[0]:0, mv:hc?hc[1]:0,
+      dW: (hc?hc[0]:0)-(hr?hr[0]:0), dMv: hr ? pct(hc?hc[1]:0, hr[1]) : null, isNew: hc && !hr, gone: !hc};
+  });
+  rows.sort((a,b)=>{const u=a[isKey], v=b[isKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*isDir;});
+  const cols = [['name','Issuer','l'],['sector',SEC,'l'],['k','Lines'],['w','Weight %'],['dW','Δ weight'],['mv','Market value'],['dMv','Δ MV'],['spark','Weight, 1Y']];
+  const sub = (x) => { const h=x.h[c]||x.h[r]; return `<tr class="sub" data-k="${esc(x.key)}"><td class="nm" title="${esc(x.name)} · ${esc(x.isin)}">${esc(x.name)} ${tag(x)}${x.h[c]?'':' <span class="tag">exited</span>'}${x.h[r]?'':' <span class="tag">new</span>'}</td><td class="l mut">${x.ac==='Fixed Income'?'price '+fmtN(h[P]):esc(x.ac)}</td><td></td><td>${x.h[c]?fmtN(x.h[c][W]):'–'}</td><td>${sgn((x.h[c]?x.h[c][W]:0)-(x.h[r]?x.h[r][W]:0),2,' pp')}</td><td>${fmtM(x.h[c]?x.h[c][MV]:null)}</td><td>${x.h[c]&&x.h[r]?sgn(pct(x.h[c][MV],x.h[r][MV])):'<span class="mut">–</span>'}</td><td>${spark(x,c,P)}</td></tr>`; };
+  $('#iss').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-is="${k}">${l}${isKey===k?(isDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
+    rows.map(o => {
+      const open = openIss.has(o.g.id);
+      const head = `<tr data-i="${o.g.id}"><td class="nm" title="${esc(o.name)}"><span class="tw">${open?'▾':'▸'}</span>${esc(o.name)}${o.isNew?' <span class="tag">new</span>':''}${o.gone?' <span class="tag">exited</span>':''}</td><td class="l mut">${esc(o.sector)}</td><td>${o.k||'–'}</td><td>${fmtN(o.w)}</td><td>${Math.abs(o.dW)>=0.005?sgn(o.dW,2,' pp'):'<span class="mut">–</span>'}</td><td>${fmtM(o.mv)}</td><td>${sgn(o.dMv)}</td><td>${spark(o.g,c,0)}</td></tr>`;
+      if (!open) return head;
+      const ls = o.g.lines.filter(x=>x.h[c]||x.h[r]).sort((a,b)=>((b.h[c]||[])[W]||0)-((a.h[c]||[])[W]||0));
+      return head + ls.map(sub).join('');
+    }).join('') + '</tbody>';
+}
+
+// ---- month-to-date performance (funds whose price basis is known: F.mtd)
+// coupon paid in (d0, d1], % of par: semi-annual, on the day and month of the maturity date
+function couponPaid(x, d0, d1){
+  if (!x.coupon || !x.maturity || x.ac!=='Fixed Income') return 0;
+  const mm=+x.maturity.slice(5,7), dd=+x.maturity.slice(8,10);
+  let sum=0;
+  for (let k=+d0.slice(0,4)*12 + +d0.slice(5,7)-1; k<=+d1.slice(0,4)*12 + +d1.slice(5,7)-1; k++){
+    const y=Math.floor(k/12), m=k%12+1;
+    if ((m-mm)%6) continue;
+    const day=Math.min(dd, new Date(Date.UTC(y,m,0)).getUTCDate()), pay=`${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+    if (pay<=d0 || pay>d1) continue;
+    // first coupon of a recent issue: accrued since issue, or skipped to the next date when under 45 days
+    const a=x.acc, days=a ? (y-a.slice(0,4))*360+(m-a.slice(5,7))*30+Math.min(30,day)-Math.min(30,+a.slice(8,10)) : 999;
+    sum += days<45 ? 0 : days<=225 ? x.coupon*days/360 : x.coupon/2;
+  }
+  return sum;
+}
+let mKey='ctr', mDir=-1;
+function monthPerf(c){
+  const m=D.dates[c].slice(0,7); let b=c; while (b>=0 && D.dates[b].slice(0,7)===m) b--;
+  if (b<0) return null;
+  const rows=[], L=D.lines.filter(x=>x.ac!=='Cash' && x.ac!=='Money Market');
+  // daily contributions are scaled by the month's growth so far: their sum is then the compounded return
+  const g=[1];
+  for (let i=b+1;i<=c;i++){
+    let R=0;
+    for (const x of L){ const u=x.h[i-1], v=x.h[i]; if (u && v && u[P] && v[P]!=null) R+=(u[MV]||0)/D.snaps[i-1].mv*((v[P]+couponPaid(x,D.dates[i-1],D.dates[i]))/u[P]-1); }
+    g.push(g[i-b-1]*(1+R));
+  }
+  for (const x of L){
+    let f=1, ctr=0, cpn=0, i0=null, i1=null;
+    for (let i=b+1;i<=c;i++){
+      const u=x.h[i-1], v=x.h[i];
+      if (!u || !v || !u[P] || v[P]==null) continue;
+      const k=couponPaid(x,D.dates[i-1],D.dates[i]), r=(v[P]+k)/u[P]-1;
+      f*=1+r; cpn+=k; ctr+=(u[MV]||0)/D.snaps[i-1].mv*r*1e4*g[i-b-1];
+      if (i0==null) i0=i-1; i1=i;
+    }
+    if (i0==null) continue;
+    rows.push({x, name:x.name, sector:x.sector, p0:x.h[i0][P], p1:x.h[i1][P], cpn, perf:(f-1)*100, ctr, w:x.h[c]?x.h[c][W]:null,
+      note:(i0>b?` <span class="tag">since ${fmtD(D.dates[i0]).slice(0,6)}</span>`:'')+(i1<c?` <span class="tag">until ${fmtD(D.dates[i1]).slice(0,6)}</span>`:'')});
+  }
+  return {b, rows};
+}
+function renderMtd(){
+  if (!F.mtd) return;
+  const c=+$('#dCur').value, M=monthPerf(c);
+  $('#mtdCard').style.display = M ? '' : 'none';
+  if (!M) return;
+  const cb=M.rows.filter(o=>o.x.ac==='Fixed Income'), up=cb.filter(o=>o.perf>0.005).length, dn=cb.filter(o=>o.perf<-0.005).length;
+  const s=cb.map(o=>o.perf).sort((a,b)=>a-b), med=s.length ? (s[(s.length-1)>>1]+s[s.length>>1])/2 : null, tot=M.rows.reduce((a,o)=>a+o.ctr,0);
+  $('#mT').textContent = `Convertible bond performance, ${fmtD(D.dates[M.b])} to ${fmtD(D.dates[c])}`;
+  $('#mK').innerHTML = [['All bonds (sum of contributions)', sgn(tot/100)], ['Median bond', sgn(med)], ['Bonds up / down', `${up} / ${dn}`]]
+    .map(([l,v])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('');
+  const nm = o => `<td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} ${tag(o.x)}${o.note}</td>`;
+  const lst = a => `<table><thead><tr><th class="l">Name</th><th>MTD</th><th>Contribution</th></tr></thead><tbody>${a.slice(0,10).map(o=>`<tr data-k="${esc(o.x.key)}">${nm(o)}<td>${sgn(o.perf)}</td><td>${sgn(o.ctr,1,' bp')}</td></tr>`).join('')}</tbody></table>`;
+  const by = [...M.rows].sort((a,b)=>b.ctr-a.ctr);
+  $('#mUp').innerHTML = lst(by.filter(o=>o.ctr>0)); $('#mDn').innerHTML = lst(by.filter(o=>o.ctr<0).reverse());
+  const q=$('#qm').value.trim().toLowerCase(), rows=M.rows.filter(o=>!q || (o.name+' '+o.x.isin+' '+o.sector).toLowerCase().includes(q));
+  rows.sort((a,b)=>{const u=a[mKey], v=b[mKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*mDir;});
+  const cols=[['name','Name','l'],['sector',SEC,'l'],['p0','Start price'],['p1','Price'],['cpn','Coupon paid'],['perf','MTD'],['ctr','Contribution, bp'],['w','Weight %']];
+  $('#mAll').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-m="${k}">${l}${mKey===k?(mDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
+    rows.map(o=>`<tr data-k="${esc(o.x.key)}">${nm(o)}<td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.p0)}</td><td>${fmtN(o.p1)}</td><td>${o.cpn?fmtN(o.cpn):'<span class="mut">–</span>'}</td><td>${sgn(o.perf)}</td><td>${sgn(o.ctr,1,'')}</td><td>${fmtN(o.w)}</td></tr>`).join('') + '</tbody>';
+}
+
+let sortKey = 'w', sortDir = -1;
+function renderAll(){
+  const c = +$('#dCur').value, r = +$('#dRef').value;
+  const i1w = lookbackIdx(c,7), i1m = lookbackIdx(c,30), i3m = lookbackIdx(c,91);
+  const q = $('#q').value.trim().toLowerCase(), fi = $('#onlyFI').checked;
+  const at = (x,i,f) => (i!=null && x.h[i]) ? x.h[i][f] : null;
+  let rows = D.lines.filter(x => x.h[c] && (!fi || x.ac==='Fixed Income'))
+    .filter(x => !q || (x.name+' '+x.isin+' '+x.sector+' '+x.loc).toLowerCase().includes(q))
+    .map(x => ({x, name:x.name, sector:x.sector, cpn:x.coupon, mat:x.maturity, px:at(x,c,P),
+      dRef:pct(at(x,c,P),at(x,r,P)), d1w:pct(at(x,c,P),at(x,i1w,P)), d1m:pct(at(x,c,P),at(x,i1m,P)), d3m:pct(at(x,c,P),at(x,i3m,P)),
+      par:at(x,c,PAR), dPar:pct(at(x,c,PAR),at(x,r,PAR)), w:at(x,c,W), ytw:x.ytw}));
+  rows.sort((a,b)=>{const u=a[sortKey], v=b[sortKey]; if(u==null) return 1; if(v==null) return -1; return (u<v?-1:u>v?1:0)*sortDir;});
+  const cols = [['name','Name','l'],['sector',SEC,'l'],['cpn','Cpn %'],['mat','Maturity'],['px','Price'],['dRef','Δ vs comp.'],['d1w','Δ 1W'],['d1m','Δ 1M'],['d3m','Δ 3M'],['par','Par'],['dPar','Δ par'],['w','Weight %'],['spark','Price, 1Y']];
+  $('#all').innerHTML = `<thead><tr>${cols.map(([k,l,cl])=>`<th class="${cl||''}" data-s="${k}">${l}${sortKey===k?(sortDir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>` +
+    rows.map(o=>`<tr data-k="${esc(o.x.key)}"><td class="nm" title="${esc(o.name)} · ${esc(o.x.isin)}">${esc(o.name)} ${tag(o.x)}</td><td class="l mut">${esc(o.sector)}</td><td>${fmtN(o.cpn,2)}</td><td>${o.mat?esc(o.mat):'–'}</td><td>${fmtN(o.px)}</td><td>${sgn(o.dRef)}</td><td>${sgn(o.d1w)}</td><td>${sgn(o.d1m)}</td><td>${sgn(o.d3m)}</td><td>${fmtM(o.par)}</td><td>${o.dPar&&Math.abs(o.dPar)>0.01?sgn(o.dPar,1):'<span class="mut">–</span>'}</td><td>${fmtN(o.w)}</td><td>${spark(o.x,c,P)}</td></tr>`).join('') + '</tbody>';
+}
+
+function spark(x, c, f=P){
+  const t0 = T[c] - 365*864e5;
+  const pts = []; for (let i=0;i<=c;i++) if (T[i]>=t0 && x.h[i] && x.h[i][f]!=null) pts.push([T[i], x.h[i][f]]);
+  if (pts.length<2) return '';
+  const ys = pts.map(p=>p[1]), lo=Math.min(...ys), hi=Math.max(...ys), W=90, H=20;
+  const sx = t => (t-t0)/(T[c]-t0)*W, sy = y => hi===lo ? H/2 : H-2-(y-lo)/(hi-lo)*(H-4);
+  const col = ys[ys.length-1] >= ys[0] ? 'var(--up)' : 'var(--dn)';
+  return `<svg width="${W}" height="${H}"><polyline fill="none" stroke="${col}" stroke-width="1.3" points="${pts.map(p=>sx(p[0]).toFixed(1)+','+sy(p[1]).toFixed(1)).join(' ')}"/></svg>`;
+}
+
+function detail(key){
+  const x = D.lines.find(l=>l.key===key); if(!x) return;
+  const parts = [x.isin, HAS_SEC ? x.sector : null, x.loc, x.ccy, `coupon ${x.coupon??'–'}%`, `maturity ${x.maturity??'–'}`, x.ytw!=null ? `YTW ${x.ytw}%` : null];
+  plot(x.name, [...new Set(parts.filter(Boolean))].join(' · '),
+       x.h.map(h=>h?[h[P],h[PAR]]:null), ['Price (left axis)', `Par held${MULTI_CCY && x.ccy ? ', '+x.ccy : ''} (right axis)`], [v=>fmtN(v,1), fmtM]);
+}
+
+function detailIss(id){
+  const g = ISS[id];
+  const c = +$('#dCur').value, hc = g.h[c];
+  plot(g.name, `Issuer · ${hc?hc[2]+' line(s), '+fmtN(hc[0])+'% of the fund, '+fmtM(hc[1])+' USD':'not held on '+fmtD(D.dates[c])} · held on ${g.h.filter(Boolean).length} of the dates shown`,
+       g.h.map(h=>h?[h[0],h[1]]:null), ['Weight % (left axis)','Market value (right axis)'], [v=>fmtN(v,2), fmtM]);
+}
+
+// pts[i] = [a, b] or null; a = solid line on the left axis, b = dashed line on the right axis
+function plot(title, subtitle, series, labels, fmts){
+  $('#detail').style.display='block';
+  $('#dTitle').textContent = title;
+  $('#dSub').textContent = subtitle;
+  $('#dLeg').innerHTML = `<span><i style="background:var(--acc)"></i>${labels[0]}</span><span><i style="background:var(--mut)"></i>${labels[1]}</span>`;
+  const W=Math.max(320,$('#dChart').clientWidth||900),H=W<600?220:260,m={l:44,r:54,t:10,b:28};
+  const pts = series.map((h,i)=>h?{i,p:h[0],par:h[1]}:null).filter(Boolean);
+  const pr = pts.map(p=>p.p).filter(v=>v!=null), pa = pts.map(p=>p.par).filter(v=>v!=null);
+  const rng = a => {if(!a.length) return [0,1]; let lo=Math.min(...a),hi=Math.max(...a); if(hi===lo){lo-=1;hi+=1;} const pad=(hi-lo)*.08; return [lo>=0?Math.max(0,lo-pad):lo-pad,hi+pad];};
+  const [pl,ph]=rng(pr), [ql,qh]=rng(pa);
+  const t0 = T[pts[0].i], t1 = Math.max(T[pts[pts.length-1].i], t0+864e5);
+  const sx = i => m.l + (T[i]-t0)/(t1-t0)*(W-m.l-m.r);
+  const sy = (v,lo,hi) => m.t + (1-(v-lo)/(hi-lo))*(H-m.t-m.b);
+  const line = (f,lo,hi) => pts.filter(p=>p[f]!=null).map(p=>`${sx(p.i).toFixed(1)},${sy(p[f],lo,hi).toFixed(1)}`).join(' ');
+  let ax='';
+  for(let k=0;k<=4;k++){const v=pl+(ph-pl)*k/4, y=sy(v,pl,ph); ax+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${m.l-6}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)">${fmts[0](v)}</text><text x="${W-m.r+6}" y="${y+4}" font-size="11" fill="var(--mut)">${fmts[1](ql+(qh-ql)*k/4)}</text>`;}
+  const nt = Math.max(3, Math.floor(W/110)), long = (t1-t0) > 400*864e5;
+  for(let k=0;k<nt;k++){ const t=t0+(t1-t0)*k/(nt-1), xx=m.l+(t-t0)/(t1-t0)*(W-m.l-m.r);
+    const lab = new Date(t).toLocaleDateString('en-US', long ? {month:'short', year:'2-digit', timeZone:'UTC'} : {month:'short', day:'numeric', timeZone:'UTC'});
+    ax+=`<text x="${xx.toFixed(1)}" y="${H-8}" text-anchor="${k===0?'start':k===nt-1?'end':'middle'}" font-size="11" fill="var(--mut)">${lab}</text>`; }
+  $('#dChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}">${ax}<polyline fill="none" stroke="var(--mut)" stroke-dasharray="4 3" stroke-width="1.5" points="${line('par',ql,qh)}"/><polyline fill="none" stroke="var(--acc)" stroke-width="2" points="${line('p',pl,ph)}"/></svg>`;
+  $('#detail').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+document.addEventListener('click', e=>{
+  const ti = e.target.closest('th[data-is]');
+  if (ti){ const k=ti.dataset.is; if(k==='spark') return; isDir = isKey===k ? -isDir : (['name','sector'].includes(k)?1:-1); isKey=k; renderIss(); return; }
+  const ir = e.target.closest('tr[data-i]');
+  if (ir){ const id=+ir.dataset.i; openIss.has(id)?openIss.delete(id):openIss.add(id); renderIss(); if (openIss.has(id)) detailIss(id); return; }
+  const tm = e.target.closest('th[data-m]');
+  if (tm){ const k=tm.dataset.m; mDir = mKey===k ? -mDir : (['name','sector'].includes(k)?1:-1); mKey=k; renderMtd(); return; }
+  const th = e.target.closest('th[data-s]');
+  if (th){ const k=th.dataset.s; if(k==='spark') return; sortDir = sortKey===k ? -sortDir : (['name','sector','mat'].includes(k)?1:-1); sortKey=k; renderAll(); return; }
+  const tr = e.target.closest('tr[data-k]'); if (tr) detail(tr.dataset.k);
+});
+$('#dCur').onchange = $('#dRef').onchange = render;
+$('#q').oninput = $('#onlyFI').onchange = renderAll;
+$('#qi').oninput = renderIss;
+$('#qm').oninput = renderMtd;
+render();
+</script>
+</body>
+</html>
